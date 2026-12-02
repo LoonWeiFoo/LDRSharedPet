@@ -8,6 +8,11 @@ Diagrams:
 
 <img width="1344" height="834" alt="Tab 1 widget (3)" src="https://github.com/user-attachments/assets/5c1b4c80-98a1-4179-b9e5-7ab7d8b27c03" />
 
+**Folder Directory**
+firmware/: the code that runs on the ESP32-S3 keychains (Arduino or PlatformIO sketches)
+hardware/: wiring diagrams, schematics, pin maps, the parts list, enclosure or 3D-print files
+software/: everything off the device, such as the phone app, Firebase/Firestore config and rules, and Gemini backend code
+
 Quick-start Links: 
 1. **Build the hardware:** [Bill of materials](hardware/bom.csv) ·
    [Pin map](hardware/pinmap.csv) · [Wiring steps](hardware/README.md) ·
