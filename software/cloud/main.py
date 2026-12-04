@@ -1,0 +1,351 @@
+"""LDR Pet - Cloud Function (Firebase, Python).
+
+The single edge-to-cloud interface. Keychains and phone apps only ever call
+this function; it alone reads/writes Firestore and calls Gemini.
+
+Routes (all under the function URL, e.g. .../api/event):
+  POST /event      keychain event (mood, presence, hug, checkin, space_mode, sos)
+  POST /voice      raw WAV body, ?event_id=...  -> transcript + pet message for partner
+  GET  /poll       undelivered events for the calling device
+  POST /ack        {"event_ids": [...]}
+  POST /sos        phone app: {"event_id", "lat", "lon", "accuracy_m"}
+  GET  /sos/latest phone app: partner's most recent SOS with location
+  POST /profile    {"fields": {name: {"value", "shared"}}, "weather_city", "nickname"}
+  GET  /weather    current weather for the device's weather city
+
+Auth: every request carries `X-Device-Id` and `Authorization: Bearer <token>`;
+the token's SHA-256 must match users/{deviceId}.token_sha256 (see tools/register_pair.py).
+"""
+import hashlib
+import json
+import os
+import string
+import time
+from pathlib import Path
+
+import requests
+from firebase_admin import firestore, initialize_app
+from firebase_functions import https_fn, options
+from firebase_functions.params import SecretParam, StringParam
+from google.api_core.exceptions import AlreadyExists
+from google.cloud.firestore import SERVER_TIMESTAMP
+
+initialize_app()
+options.set_global_options(max_instances=5)
+
+GEMINI_API_KEY = SecretParam("GEMINI_API_KEY")
+GEMINI_MODEL = StringParam("GEMINI_MODEL")          # set in .env to a current fast Gemini model id
+
+KEYCHAIN_TYPES = {"mood", "presence", "hug", "checkin", "space_mode", "sos"}
+COMPANION_TYPES = {"mood", "checkin"}                # voice is handled by /voice
+MAX_CHARS = 60                                       # OLED: 16 chars x 4 lines under the face
+AI_CALLS_PER_HOUR = 20
+MEMORY_LINES = 8
+FALLBACK = "Pip passes on a little hello!"
+PROMPT = string.Template((Path(__file__).parent / "prompts" / "companion.txt").read_text())
+
+_db = None
+_genai = None
+
+
+# --------------------------------------------------------------------------- helpers
+def db():
+    global _db
+    if _db is None:
+        _db = firestore.client()
+    return _db
+
+
+def reply(obj, status=200):
+    return https_fn.Response(json.dumps(obj, default=str), status=status, mimetype="application/json")
+
+
+class HttpError(Exception):
+    def __init__(self, status, msg):
+        super().__init__(msg)
+        self.status = status
+
+
+def authenticate(req):
+    device = req.headers.get("X-Device-Id", "")
+    token = req.headers.get("Authorization", "").removeprefix("Bearer ").strip()
+    if not device or not token:
+        raise HttpError(401, "missing credentials")
+    snap = db().collection("users").document(device).get()
+    if not snap.exists:
+        raise HttpError(401, "unknown device")
+    user = snap.to_dict()
+    if hashlib.sha256(token.encode()).hexdigest() != user.get("token_sha256"):
+        raise HttpError(401, "bad token")
+    user["id"] = device
+    return user
+
+
+def pair_ref(user):
+    return db().collection("pairs").document(user["pair_id"])
+
+
+def get_user(device_id):
+    snap = db().collection("users").document(device_id).get()
+    return snap.to_dict() or {}
+
+
+def space_mode(pair, device_id):
+    state = pair.collection("state").document(device_id).get().to_dict() or {}
+    return bool(state.get("space_mode"))
+
+
+def ascii_clip(text, limit=MAX_CHARS):
+    text = " ".join(str(text).split())
+    text = "".join(c if 32 <= ord(c) < 127 else "" for c in text)
+    return text if len(text) <= limit else text[: limit - 2].rstrip() + ".."
+
+
+def deliver(pair, event_id, sender, to, etype, payload):
+    """Create the event for the partner; returns False if it already existed (duplicate)."""
+    try:
+        pair.collection("events").document(event_id).create({
+            "type": etype, "from": sender, "to": to, "payload": payload,
+            "created": SERVER_TIMESTAMP, "delivered": False, "acked": False,
+        })
+        return True
+    except AlreadyExists:
+        return False
+
+
+# --------------------------------------------------------------------------- Gemini
+def ai_allowed(device_id):
+    """Per-device hourly cap: limits API cost and a stuck button draining the battery."""
+    ref = db().collection("users").document(device_id)
+    hour = time.strftime("%Y%m%d%H", time.gmtime())
+    usage = (ref.get().to_dict() or {}).get("ai_usage", {})
+    n = usage.get("n", 0) if usage.get("hour") == hour else 0
+    if n >= AI_CALLS_PER_HOUR:
+        return False
+    ref.set({"ai_usage": {"hour": hour, "n": n + 1}}, merge=True)
+    return True
+
+
+def ask_gemini(prompt, audio=None):
+    """Returns the parsed JSON reply. GEMINI_STUB=1 (in .env.local) returns canned text."""
+    if os.environ.get("GEMINI_STUB") == "1":
+        return {"transcript": "(stub transcript)", "pet_message": "Pip says: thinking of you!"}
+    global _genai
+    from google import genai
+    from google.genai import types
+    if _genai is None:
+        _genai = genai.Client(api_key=GEMINI_API_KEY.value)
+    contents = [prompt]
+    if audio:
+        contents.append(types.Part.from_bytes(data=audio, mime_type="audio/wav"))
+    resp = _genai.models.generate_content(
+        model=GEMINI_MODEL.value,
+        contents=contents,
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json", max_output_tokens=256, temperature=0.8),
+    )
+    return json.loads(resp.text)
+
+
+def build_prompt(pair, sender_id, event_text, has_audio=False):
+    """Only fields marked shared:true, plus the rolling memory. Never SOS or location."""
+    sender = get_user(sender_id)
+    shared = {k: v.get("value") for k, v in (sender.get("profile") or {}).items()
+              if isinstance(v, dict) and v.get("shared") is True}
+    memory = (pair.collection("memory").document("summary").get().to_dict() or {}).get("recent", [])
+    return PROMPT.substitute(
+        pet_name="Pip",
+        max_chars=MAX_CHARS,
+        shared_facts=json.dumps(shared) if shared else "none shared",
+        memory="\n".join(memory) if memory else "no history yet",
+        sender=sender.get("nickname", "your partner"),
+        event=event_text,
+        audio_note="The voice note is attached as audio; transcribe it first." if has_audio else "",
+    )
+
+
+def remember(pair, line):
+    ref = pair.collection("memory").document("summary")
+    recent = (ref.get().to_dict() or {}).get("recent", [])
+    recent = (recent + [ascii_clip(line, 120)])[-MEMORY_LINES:]
+    ref.set({"recent": recent, "updated": SERVER_TIMESTAMP})
+
+
+def companion(pair, sender_id, to_id, event_id, event_text):
+    if space_mode(pair, sender_id) or space_mode(pair, to_id) or not ai_allowed(sender_id):
+        return
+    try:
+        out = ask_gemini(build_prompt(pair, sender_id, event_text))
+        text = ascii_clip(out.get("pet_message") or FALLBACK)
+    except Exception as e:                                  # timeout, quota, bad JSON
+        print("gemini failed:", e)
+        text = FALLBACK
+    deliver(pair, event_id + "-pet", sender_id, to_id, "companion", {"text": text})
+    remember(pair, f"{event_text} -> Pip: {text}")
+
+
+# --------------------------------------------------------------------------- routes
+def route_event(req, user):
+    body = req.get_json(silent=True) or {}
+    eid, etype, payload = body.get("event_id"), body.get("type"), body.get("payload") or {}
+    if not eid or etype not in KEYCHAIN_TYPES:
+        raise HttpError(400, "event_id and a valid type are required")
+    pair, me, partner = pair_ref(user), user["id"], user["partner_id"]
+    state = pair.collection("state").document(me)
+
+    if etype == "space_mode":
+        state.set({"space_mode": bool(payload.get("on")), "last_seen": SERVER_TIMESTAMP}, merge=True)
+        return {"ok": True}
+    if etype in ("mood", "presence"):
+        if space_mode(pair, me):
+            return {"ok": True, "dropped": "space_mode"}
+        state.set({etype: payload.get(etype), "last_seen": SERVER_TIMESTAMP}, merge=True)
+    if etype == "sos":
+        payload = {}                                        # location only ever arrives via /sos
+
+    if not deliver(pair, eid, me, partner, etype, payload):
+        return {"ok": True, "duplicate": True}
+
+    if etype in COMPANION_TYPES:
+        name = user.get("nickname", "Your partner")
+        text = f"{name} feels {payload.get('mood')}" if etype == "mood" else f"{name}: {payload.get('text')}"
+        companion(pair, me, partner, eid, text)
+    return {"ok": True}
+
+
+def route_voice(req, user):
+    eid = req.args.get("event_id")
+    audio = req.get_data()
+    if not eid or not audio:
+        raise HttpError(400, "event_id and a WAV body are required")
+    pair, me, partner = pair_ref(user), user["id"], user["partner_id"]
+    if pair.collection("events").document(eid + "-pet").get().exists:
+        return {"ok": True, "duplicate": True}
+    if not ai_allowed(me):
+        raise HttpError(429, "hourly AI limit reached")
+
+    private = space_mode(pair, me) or space_mode(pair, partner)
+    if private:
+        # Space Mode: transcribe only - no shared profile, no memory, no persona.
+        prompt = ('Transcribe the attached voice note. Reply as JSON '
+                  '{"transcript": "...", "pet_message": "<the transcript, max %d chars>"}' % MAX_CHARS)
+    else:
+        prompt = build_prompt(pair, me, f"{user.get('nickname', 'Your partner')} sent a voice note",
+                              has_audio=True)
+    try:
+        out = ask_gemini(prompt, audio=audio)
+        text = ascii_clip(out.get("pet_message") or out.get("transcript") or FALLBACK)
+    except Exception as e:
+        print("gemini failed:", e)
+        text = f"{user.get('nickname', 'Your partner')} sent a voice note (try again later)"
+    deliver(pair, eid + "-pet", me, partner, "companion", {"text": text, "kind": "voice"})
+    if not private:
+        remember(pair, f"voice note -> Pip: {text}")          # store the pet line, not the transcript
+    return {"ok": True}
+
+
+def route_poll(req, user):
+    q = (pair_ref(user).collection("events")
+         .where("to", "==", user["id"]).where("acked", "==", False).limit(20).stream())
+    events = []
+    for snap in q:
+        d = snap.to_dict()
+        events.append({"event_id": snap.id, "type": d["type"], "from": d["from"],
+                       "payload": d.get("payload", {}), "created": d.get("created")})
+        if not d.get("delivered"):
+            snap.reference.update({"delivered": True})
+    events.sort(key=lambda e: (e["created"] is None, e["created"] or 0))
+    pair_ref(user).collection("state").document(user["id"]).set(
+        {"last_seen": SERVER_TIMESTAMP}, merge=True)
+    return {"events": events}
+
+
+def route_ack(req, user):
+    ids = (req.get_json(silent=True) or {}).get("event_ids", [])
+    events = pair_ref(user).collection("events")
+    for eid in ids:
+        ref = events.document(eid)
+        snap = ref.get()
+        if snap.exists and snap.to_dict().get("to") == user["id"]:
+            ref.update({"acked": True})
+    return {"ok": True, "acked": len(ids)}
+
+
+def route_sos(req, user):
+    body = req.get_json(silent=True) or {}
+    eid = body.get("event_id")
+    if not eid:
+        raise HttpError(400, "event_id required")
+    pair, me, partner = pair_ref(user), user["id"], user["partner_id"]
+    pair.collection("sos").document(eid).set({
+        "from": me, "lat": body.get("lat"), "lon": body.get("lon"),
+        "accuracy_m": body.get("accuracy_m"), "created": SERVER_TIMESTAMP,
+    }, merge=True)
+    deliver(pair, eid, me, partner, "sos", {})              # no-op if the keychain already sent it
+    return {"ok": True}
+
+
+def route_sos_latest(req, user):
+    q = pair_ref(user).collection("sos").where("from", "==", user["partner_id"]).stream()
+    docs = sorted((s.to_dict() | {"event_id": s.id} for s in q),
+                  key=lambda d: (d.get("created") is not None, d.get("created") or 0), reverse=True)
+    return {"sos": docs[0] if docs else None}
+
+
+def route_profile(req, user):
+    body = req.get_json(silent=True) or {}
+    update = {}
+    if "fields" in body:
+        update["profile"] = {k: {"value": v.get("value"), "shared": bool(v.get("shared"))}
+                             for k, v in body["fields"].items() if isinstance(v, dict)}
+    for key in ("weather_city", "nickname"):
+        if key in body:
+            update[key] = body[key]
+    db().collection("users").document(user["id"]).set(update, merge=True)
+    return {"ok": True}
+
+
+WEATHER_CODES = {0: "clear", 1: "mostly clear", 2: "partly cloudy", 3: "cloudy", 45: "fog",
+                 48: "fog", 51: "drizzle", 53: "drizzle", 55: "drizzle", 61: "rain", 63: "rain",
+                 65: "heavy rain", 71: "snow", 73: "snow", 75: "heavy snow", 80: "showers",
+                 81: "showers", 82: "storms", 95: "thunder"}
+
+
+def route_weather(req, user):
+    city = user.get("weather_city")
+    if not city:
+        raise HttpError(404, "no weather_city set - POST /profile first")
+    geo = requests.get("https://geocoding-api.open-meteo.com/v1/search",
+                       params={"name": city, "count": 1}, timeout=8).json()
+    if not geo.get("results"):
+        raise HttpError(404, f"city not found: {city}")
+    place = geo["results"][0]
+    cur = requests.get("https://api.open-meteo.com/v1/forecast",
+                       params={"latitude": place["latitude"], "longitude": place["longitude"],
+                               "current": "temperature_2m,weather_code"}, timeout=8).json()["current"]
+    return {"city": place["name"], "temp_c": cur["temperature_2m"],
+            "summary": WEATHER_CODES.get(cur["weather_code"], "mixed")}
+
+
+ROUTES = {
+    ("POST", "/event"): route_event,
+    ("POST", "/voice"): route_voice,
+    ("GET", "/poll"): route_poll,
+    ("POST", "/ack"): route_ack,
+    ("POST", "/sos"): route_sos,
+    ("GET", "/sos/latest"): route_sos_latest,
+    ("POST", "/profile"): route_profile,
+    ("GET", "/weather"): route_weather,
+}
+
+
+@https_fn.on_request(secrets=[GEMINI_API_KEY], timeout_sec=60, memory=options.MemoryOption.MB_512)
+def api(req: https_fn.Request) -> https_fn.Response:
+    path = req.path.removeprefix("/api") or "/"
+    handler = ROUTES.get((req.method, path))
+    if handler is None:
+        return reply({"error": "not found"}, 404)
+    try:
+        return reply(handler(req, authenticate(req)))
+    except HttpError as e:
+        return reply({"error": str(e)}, e.status)
