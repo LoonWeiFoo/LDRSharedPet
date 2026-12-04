@@ -14,8 +14,7 @@
 ![BLE](https://img.shields.io/badge/BLE-0082FC?style=flat-square&logo=bluetooth&logoColor=white)
 
 > Course project for **EECS E4764: Artificial Intelligence of Things**, Columbia University, Fall 2026 (Prof. Fred Jiang).
-> Team: Loon Wei Foo, Tongxuan Li, Aparnna Ajay![Wiring for one keychain](hardware/wiring/wiring-diagram.png)
-
+> Team: Loon Wei Foo, Tongxuan Li, Aparnna Ajay
 
 <p align="center"><!-- TODO: photo or GIF of the two keychains: docs/img/hero.jpg --></p>
 
@@ -67,6 +66,7 @@ The mood colour comes from the NeoPixel on the Feather itself (GPIO 33), so ther
 Full parts list: [`hardware/bom.csv`](hardware/bom.csv). Pin assignments: [`hardware/pinmap.csv`](hardware/pinmap.csv). Budget: under US$100 for the pair. **Actual:** <!-- TODO -->
 
 ## How the system fits together
+![Wiring for one keychain](hardware/wiring/wiring-diagram.png)
 
 ![Edge-to-cloud flow](software/docs/cloud-flow.png)
 
