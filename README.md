@@ -14,7 +14,8 @@
 ![BLE](https://img.shields.io/badge/BLE-0082FC?style=flat-square&logo=bluetooth&logoColor=white)
 
 > Course project for **EECS E4764: Artificial Intelligence of Things**, Columbia University, Fall 2026 (Prof. Fred Jiang).
-> Team: <!-- TODO: names / or "Solo project" -->
+> Team: Loon Wei Foo, Tongxuan Li, Aparnna Ajay![Wiring for one keychain](hardware/wiring/wiring-diagram.png)
+
 
 <p align="center"><!-- TODO: photo or GIF of the two keychains: docs/img/hero.jpg --></p>
 
@@ -36,6 +37,7 @@ Messaging apps are built for conversation. Couples in long-distance relationship
 | 🌙 | **Space Mode** | One switch pauses mood and presence sharing. Added after a professor raised privacy concerns. |
 | ⛅ | **Weather** | Shows the partner's local weather on the OLED. The city can be changed after setup. |
 
+
 ## Architecture
 
 <img width="1344" height="742" alt="System architecture: two keychains, phone app, Firebase backend and Gemini" src="https://github.com/user-attachments/assets/0ef7c4b7-43c5-489d-ade1-e9b7f2fe77a9" />
@@ -50,13 +52,25 @@ Both keychains are built the same way.
 
 | Component | Part | Notes |
 |---|---|---|
-| MCU | Adafruit Feather ESP32-S3 | Wi-Fi + BLE; on-board NeoPixel (GPIO 33) used for mood colour, so no separate RGB LED |
-| Display | 0.96" OLED | Pet, messages, weather |
-| Input | 4 buttons, INMP441 I²S microphone | Mood, voice notes, SOS, mode |
-| Output | Coin vibration motor (driven through a 2N2222 transistor), piezo buzzer | Haptic alerts and simple tones; no audio playback by design |
-| Power | 500 mAh LiPo, KCD11 2-pin rocker switch | **Target:** 2 weeks per charge (stretch: 4). **Measured:** <!-- TODO --> |
+| Adafruit Feather ESP32-S3, 4 MB flash / 2 MB PSRAM | 1 | MCU, Wi-Fi, BLE, LiPo charger, battery fuel gauge |
+| Hosyond 0.96" I2C OLED, 128×64 | 1 | Pet face, mood, messages, menus |
+| 6 mm tactile switches | 4 | Mood, Hug, Menu, Talk (SOS = B1 + B4 held 3 s) |
+| INMP441 I2S MEMS mic | 1 | Voice notes for the AI pet |
+| 10 mm coin vibration motor | 1 | Hugs, SOS alert |
+| 2N2222 transistor + diode + 1 kΩ resistor | 1 set | Motor driver |
+| PS1240 passive piezo | 1 | Tones, SOS alarm |
+| 3.7 V 500 mAh LiPo, JST-PH | 1 | Power |
+| KCD11 2-pin rocker switch | 1 | Off switch (EN to GND) |
+**Measured:** <!-- TODO --> |
 
+The mood colour comes from the NeoPixel on the Feather itself (GPIO 33), so there's no separate RGB LED. 
 Full parts list: [`hardware/bom.csv`](hardware/bom.csv). Pin assignments: [`hardware/pinmap.csv`](hardware/pinmap.csv). Budget: under US$100 for the pair. **Actual:** <!-- TODO -->
+
+## How the system fits together
+
+![Edge-to-cloud flow](software/docs/cloud-flow.png)
+
+The keychains only ever make HTTPS calls to a single Cloud Function. That function is the only thing that reads or writes Firestore and calls Gemini, and it holds the Gemini key. A keychain sends its event and goes back to sleep. The partner's keychain picks up the reply the next time it wakes. SOS goes through the phone app (BLE → GPS → `/sos`) and never reaches Gemini.
 
 ## Privacy by design
 
@@ -71,19 +85,27 @@ The privacy design came from a professor's critique, and I think it's the most i
 
 ```
 LDRSharedPet/
-├── firmware/          # MicroPython code for the ESP32-S3 keychains
-│   ├── config.example.py   # copy to config.py; set device ID and partner ID
-│   └── tests/bringup.py    # hardware bring-up test
-├── hardware/          # bom.csv, pinmap.csv, wiring steps, enclosure/ print files
-├── software/          # everything off the device
-│   ├── app/                # phone app (incl. BLE SOS relay)
-│   └── docs/               # api.md, ble-contract.md
-│                           # + Firebase/Firestore config and rules, Gemini backend
-├── TESTING.md         # end-to-end checklist for the pair
-└── README.md
+├── README.md                  ← you are here
+├── TESTING.md                 ← end-to-end checklist + power and enclosure tests
+├── firmware/                  ← MicroPython for the Feather ESP32-S3
+│   ├── README.md              ← tools, flashing, button map, power plan, part tests
+│   ├── config.example.py      ← copy to config.py per device (git-ignored)
+│   ├── src/                   ← main, buttons, display, haptics, audio, net, ble, power
+│   └── tests/bringup.py       ← part-by-part bring-up script
+├── hardware/
+│   ├── README.md              ← wiring procedure, motor driver, tools
+│   ├── bom.csv · pinmap.csv
+│   ├── wiring/                ← wiring diagram (+ Fritzing/KiCad files)
+│   └── enclosure/             ← 3D-print guide, CAD, STLs
+└── software/
+    ├── README.md              ← cloud + AI companion, deploy steps
+    ├── cloud/                 ← Firebase Cloud Function (Python), rules, prompt
+    ├── docs/                  ← api.md, firestore-schema.md, ble-contract.md
+    ├── app/                   ← phone app (SOS relay) spec and project
+    └── tools/fake_keychain.py ← two simulated keychains for testing without hardware
 ```
-
 ## 🚀 Quickstart
+![Wiring for one keychain](hardware/wiring/wiring-diagram.png)
 
 1. **Build the hardware:** [Bill of materials](hardware/bom.csv) · [Pin map](hardware/pinmap.csv) · [Wiring steps](hardware/README.md) · [Print the enclosure](hardware/enclosure/README.md)
 2. **Flash the firmware:** [Install tools and flash MicroPython](firmware/README.md#flashing) · [Set up config.py](firmware/config.example.py) · [Run the bring-up test](firmware/tests/bringup.py)
