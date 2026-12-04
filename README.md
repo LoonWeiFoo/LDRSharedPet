@@ -37,14 +37,6 @@ Messaging apps are built for conversation. Couples in long-distance relationship
 | ⛅ | **Weather** | Shows the partner's local weather on the OLED. The city can be changed after setup. |
 
 
-## Architecture
-
-<img width="1344" height="742" alt="System architecture: two keychains, phone app, Firebase backend and Gemini" src="https://github.com/user-attachments/assets/0ef7c4b7-43c5-489d-ade1-e9b7f2fe77a9" />
-
-<img width="1344" height="834" alt="Keychain hardware and data flow" src="https://github.com/user-attachments/assets/5c1b4c80-98a1-4179-b9e5-7ab7d8b27c03" />
-
-The two keychains run identical firmware. Only `config.py` differs between them: each holds its own device ID and its partner's ID.
-
 ## Hardware
 
 Both keychains are built the same way.
@@ -65,12 +57,15 @@ Both keychains are built the same way.
 The mood colour comes from the NeoPixel on the Feather itself (GPIO 33), so there's no separate RGB LED. 
 Full parts list: [`hardware/bom.csv`](hardware/bom.csv). Pin assignments: [`hardware/pinmap.csv`](hardware/pinmap.csv). Budget: under US$100 for the pair. **Actual:** <!-- TODO -->
 
-## How the system fits together
+## Architecture, ie. How the system fits together
 ![Wiring for one keychain](hardware/wiring/wiring-diagram.png)
 
 ![Edge-to-cloud flow](software/docs/cloud-flow.png)
 
 The keychains only ever make HTTPS calls to a single Cloud Function. That function is the only thing that reads or writes Firestore and calls Gemini, and it holds the Gemini key. A keychain sends its event and goes back to sleep. The partner's keychain picks up the reply the next time it wakes. SOS goes through the phone app (BLE → GPS → `/sos`) and never reaches Gemini.
+
+The two keychains run identical firmware. Only `config.py` differs between them: each holds its own device ID and its partner's ID.
+
 
 ## Privacy by design
 
