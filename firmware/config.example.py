@@ -29,3 +29,5 @@ PINS = {
     "MOTOR": 11, "PIEZO": 12,
     "MIC_PWR": 15, "MIC_SCK": 18, "MIC_WS": 17, "MIC_SD": 16,
 }
+
+OLED_FLIP = True

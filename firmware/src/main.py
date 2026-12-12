@@ -55,10 +55,10 @@ def load_state():
 class App:
     def __init__(self):
         p = C.PINS
-        self.power = Power(C)                        # powers OLED + NeoPixel, mic off
-        time.sleep_ms(50)
+        self.power = Power(C)                        # I2C pull-ups + NeoPixel on, mic off
+        time.sleep_ms(250)                           # let the OLED power up and reset
         self.i2c = I2C(0, scl=Pin(p["SCL"]), sda=Pin(p["SDA"]), freq=400_000)
-        self.disp = Display(self.i2c)
+        self.disp = Display(self.i2c, flip=getattr(C, "OLED_FLIP", True))
         self.np = neopixel.NeoPixel(Pin(p["NEOPIXEL"]), 1)
         self.hap = Haptics(p["MOTOR"], p["PIEZO"])
         self.btn = Buttons({k: p[k] for k in ("B1", "B2", "B3", "B4")})
@@ -275,11 +275,27 @@ class App:
 
         if by_timer:
             self.show_home()
-        while self.busy or self.btn.idle_ms() < C.AWAKE_SECONDS * 1000:
-            await asyncio.sleep_ms(250)
-        if self.dirty:
-            await self.sync()
-        self.sleep()
+        while True:
+            while self.busy or self.btn.idle_ms() < C.AWAKE_SECONDS * 1000:
+                await asyncio.sleep_ms(250)
+            if self.dirty:
+                await self.sync()
+            if not _exists("nosleep"):
+                return self.sleep()
+            # Development mode: instead of deep sleep, blank the screen and keep the
+            # app running. A button press wakes it; it still polls every POLL_MINUTES.
+            self.hap.off()
+            self.disp.off()
+            print("nosleep: idle - press a button to wake (Ctrl-C to stop)")
+            t_idle = time.ticks_ms()
+            while not self.btn.queue and self.btn.idle_ms() >= C.AWAKE_SECONDS * 1000:
+                if time.ticks_diff(time.ticks_ms(), t_idle) > C.POLL_MINUTES * 60_000:
+                    await self.sync()
+                    t_idle = time.ticks_ms()
+                await asyncio.sleep_ms(100)
+            self.disp.on()
+            if self.menu_index is None and not self.busy:
+                self.show_home()
 
     def _any_down(self):
         return any(self.btn.is_down(b) for b in ("B1", "B2", "B3", "B4"))

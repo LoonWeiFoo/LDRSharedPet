@@ -1,48 +1,29 @@
-<!--
-  Remaining TODOs: team names, hero photo, measured battery life / cost, results.
-  Keep the ✍️ line in the privacy section in your own words.
--->
+# LDR Pet — paired keychains for long-distance couples
 
-# Shared LDR Pet 🐾
+Columbia EECS E4764 AIoT · Fall 2026 · Group 20 (Loon Wei Foo, Tongxuan Li, Aparnna Ajay)
 
-**A pair of ESP32-S3 keychains that let long-distance couples share mood and presence through one AI pet they both look after.**
+Two identical ESP32-S3 keychains share mood, presence, haptic hugs, voice notes and a discreet SOS. A shared AI pet, powered by Gemini, delivers short personalised messages between the two partners. It only uses information each person has chosen to share. The two keychains have identical hardware and firmware; only `firmware/config.py` (device ID, partner ID, token) is different on each.
 
-![ESP32-S3](https://img.shields.io/badge/Feather_ESP32--S3-E7352C?style=flat-square&logo=espressif&logoColor=white)
-![MicroPython](https://img.shields.io/badge/MicroPython-2B2728?style=flat-square&logo=micropython&logoColor=white)
-![Firebase](https://img.shields.io/badge/Firestore_%2B_Cloud_Functions-DD2C00?style=flat-square&logo=firebase&logoColor=white)
-![Gemini](https://img.shields.io/badge/Gemini_API-8E75B2?style=flat-square&logo=googlegemini&logoColor=white)
-![BLE](https://img.shields.io/badge/BLE-0082FC?style=flat-square&logo=bluetooth&logoColor=white)
+![Wiring for one keychain](hardware/wiring/wiring-diagram.png)
 
-> Course project for **EECS E4764: Artificial Intelligence of Things**, Columbia University, Fall 2026 (Prof. Fred Jiang).
-> Team: Loon Wei Foo, Tongxuan Li, Aparnna Ajay
+## Quick start
 
-<p align="center"><!-- TODO: photo or GIF of the two keychains: docs/img/hero.jpg --></p>
+1. **Build the hardware:** [Bill of materials](hardware/bom.csv) ·
+   [Pin map](hardware/pinmap.csv) · [Wiring steps](hardware/README.md) ·
+   [Print the enclosure](hardware/enclosure/README.md)
+2. **Flash the firmware:** [Install tools and flash MicroPython](firmware/README.md#flashing) ·
+   [Set up config.py](firmware/config.example.py) ·
+   [Run the bring-up test](firmware/tests/bringup.py)
+3. **Deploy the cloud:** [Set up Firebase and deploy the function](software/README.md#deploy) ·
+   [API endpoints](software/docs/api.md)
+4. **Install the phone app:** [App setup](software/app/README.md) ·
+   [BLE contract](software/docs/ble-contract.md)
+5. **Test the pair:** [End-to-end checklist](TESTING.md)
 
----
+## What's in one keychain
 
-## The idea
-
-Messaging apps are built for conversation. Couples in long-distance relationships often want something lighter: a sign that the other person is thinking of them. Each partner carries a keychain. You press a button to share your mood or record a short voice note. A shared pet character delivers it to your partner's keychain in its own voice. If your partner is offline, the message waits in the cloud until they come back.
-
-## Features
-
-| | Feature | How it works |
-|---|---|---|
-| 🎙️ | **Pet courier** | Voice is transcribed, the Gemini API rewrites it in the pet's voice, and the result is stored in Firestore and delivered to the partner. All of this runs asynchronously. |
-| 💬 | **Shared AI companion** | Short personalised responses from Gemini, based only on information users choose to share and on interaction history in Firestore |
-| 🎨 | **Mood colour** | Your partner's mood shows as a colour on the Feather's built-in NeoPixel, with a gentle buzz from the vibration motor |
-| 🆘 | **SOS** | Sends a high-priority alert with geolocation. **It never goes through the LLM**, and the location is never exposed to it. |
-| 📶 | **BLE SOS relay** | When the keychain has no Wi-Fi, the SOS is relayed over Bluetooth Low Energy through the phone app |
-| 🌙 | **Space Mode** | One switch pauses mood and presence sharing. Added after a professor raised privacy concerns. |
-| ⛅ | **Weather** | Shows the partner's local weather on the OLED. The city can be changed after setup. |
-
-
-## Hardware
-
-Both keychains are built the same way.
-
-| Component | Part | Notes |
-|---|---|---|
+| Part | Per keychain | Job in the device |
+| --- | --- | --- |
 | Adafruit Feather ESP32-S3, 4 MB flash / 2 MB PSRAM | 1 | MCU, Wi-Fi, BLE, LiPo charger, battery fuel gauge |
 | Hosyond 0.96" I2C OLED, 128×64 | 1 | Pet face, mood, messages, menus |
 | 6 mm tactile switches | 4 | Mood, Hug, Menu, Talk (SOS = B1 + B4 held 3 s) |
@@ -52,34 +33,23 @@ Both keychains are built the same way.
 | PS1240 passive piezo | 1 | Tones, SOS alarm |
 | 3.7 V 500 mAh LiPo, JST-PH | 1 | Power |
 | KCD11 2-pin rocker switch | 1 | Off switch (EN to GND) |
-**Measured:** <!-- TODO --> |
 
-The mood colour comes from the NeoPixel on the Feather itself (GPIO 33), so there's no separate RGB LED. 
-Full parts list: [`hardware/bom.csv`](hardware/bom.csv). Pin assignments: [`hardware/pinmap.csv`](hardware/pinmap.csv). Budget: under US$100 for the pair. **Actual:** <!-- TODO -->
+The mood colour comes from the NeoPixel on the Feather itself (GPIO 33), so there's no separate RGB LED. The full BOM, including the extra parts, is in [`hardware/bom.csv`](hardware/bom.csv).
 
-## Architecture, ie. How the system fits together
-![Wiring for one keychain](hardware/wiring/wiring-diagram.png)
+## How the system fits together
 
 ![Edge-to-cloud flow](software/docs/cloud-flow.png)
 
 The keychains only ever make HTTPS calls to a single Cloud Function. That function is the only thing that reads or writes Firestore and calls Gemini, and it holds the Gemini key. A keychain sends its event and goes back to sleep. The partner's keychain picks up the reply the next time it wakes. SOS goes through the phone app (BLE → GPS → `/sos`) and never reaches Gemini.
 
-The two keychains run identical firmware. Only `config.py` differs between them: each holds its own device ID and its partner's ID.
+## Battery budget
 
+The 2-week target on a 500 mAh cell works out to about **1.5 mA average** (500 mAh ÷ 336 h). That's only reachable if the keychain spends most of its time in deep sleep, with the OLED (GPIO 7), mic (GPIO 15) and NeoPixel (GPIO 21) powered off and Wi-Fi used in short bursts. Delivery is therefore "next wake or poll", not instant. The poll interval is set in `config.py` and tuned using the measurements in [TESTING.md](TESTING.md#round-4--battery-and-enclosure).
 
-## Privacy by design
-
-The privacy design came from a professor's critique, and I think it's the most interesting part of the project.
-- The SOS and location data have their own pipeline. The language model never sees them.
-- The companion works only from what users choose to share.
-- Space Mode lets either partner go dark without having to explain.
-
-✍️ <!-- A sentence or two in your own words: what the critique was and how it changed the design. -->
-
-## Repository structure
+## Repository layout
 
 ```
-LDRSharedPet/
+ldr-pet/
 ├── README.md                  ← you are here
 ├── TESTING.md                 ← end-to-end checklist + power and enclosure tests
 ├── firmware/                  ← MicroPython for the Feather ESP32-S3
@@ -99,19 +69,7 @@ LDRSharedPet/
     ├── app/                   ← phone app (SOS relay) spec and project
     └── tools/fake_keychain.py ← two simulated keychains for testing without hardware
 ```
-## 🚀 Quickstart
-![Wiring for one keychain](hardware/wiring/wiring-diagram.png)
 
-1. **Build the hardware:** [Bill of materials](hardware/bom.csv) · [Pin map](hardware/pinmap.csv) · [Wiring steps](hardware/README.md) · [Print the enclosure](hardware/enclosure/README.md)
-2. **Flash the firmware:** [Install tools and flash MicroPython](firmware/README.md#flashing) · [Set up config.py](firmware/config.example.py) · [Run the bring-up test](firmware/tests/bringup.py)
-3. **Deploy the cloud:** [Set up Firebase and deploy the function](software/README.md#deploy) · [API endpoints](software/docs/api.md)
-4. **Install the phone app:** [App setup](software/app/README.md) · [BLE contract](software/docs/ble-contract.md)
-5. **Test the pair:** [End-to-end checklist](TESTING.md)
+## Secrets
 
-Keep `config.py` and any API keys (Gemini, Firebase service accounts) out of git: list them in `.gitignore` and commit only `config.example.py`.
-
-## Results & lessons
-<!-- TODO: what worked, what you measured (battery life on 500 mAh, end-to-end message latency), and what you'd change -->
-
----
-<sub>Part of [Loon Wei Foo's portfolio](https://github.com/YOUR-HANDLE) · conflict data, political economy, defence policy</sub>
+`firmware/config.py`, `software/cloud/.env*` and any service-account JSON are git-ignored. Only `config.example.py` and `.env.example` are committed.

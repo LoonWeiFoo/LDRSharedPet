@@ -1,6 +1,8 @@
 # OLED (SSD1306, 128x64) - pet face on top, up to 4 lines of 16 characters below.
 # Built-in framebuf font is 8x8 px, so a full screen is 16 chars x 8 lines;
 # the face uses the top 32 px, leaving 4 lines (~60 chars) for messages.
+import time
+
 import ssd1306
 
 W, H = 128, 64
@@ -36,8 +38,20 @@ def ascii_only(text):
 
 
 class Display:
-    def __init__(self, i2c, addr=0x3C):
-        self.oled = ssd1306.SSD1306_I2C(W, H, i2c, addr=addr)
+    def __init__(self, i2c, addr=0x3C, flip=True):
+        for _ in range(5):                             # the panel can miss init right after power-up
+            try:
+                self.oled = ssd1306.SSD1306_I2C(W, H, i2c, addr=addr)
+                break
+            except OSError:
+                time.sleep_ms(100)
+        else:
+            raise OSError("OLED not responding")
+        time.sleep_ms(20)
+        self.oled.init_display()                       # second init catches a half-reset panel
+        if flip:                                       # OLED is mounted pins-down: turn 180 degrees
+            self.oled.write_cmd(0xA0)                  # mirror columns
+            self.oled.write_cmd(0xC0)                  # mirror rows
 
     def on(self):
         self.oled.poweron()

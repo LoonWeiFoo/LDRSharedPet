@@ -1,0 +1,30 @@
+# Device secrets (Wi-Fi, tokens) — commit config.example.py only
+firmware/config.py
+firmware/src/config.py
+
+# Cloud secrets
+software/cloud/.env
+software/cloud/.env.*
+!software/cloud/.env.example
+*service-account*.json
+*.secret.local
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Firebase
+.firebase/
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+
+# Recordings made while testing
+*.wav
+
+# OS / editors
+.DS_Store
+.vscode/
+.idea/
