@@ -7,16 +7,16 @@ Test in four rounds: each part on its own, one whole keychain, the pair end to e
 
 ## Round 2 — One keychain on its own
 
-- [ ] Buttons stay responsive while an upload is running (asyncio tasks don't block each other)
+- [ ] Buttons stay responsive while an upload is running: a tap during a cloud call is handled as soon as the call ends, not lost
 - [ ] Short press, long press and the B1 + B4 SOS combination are told apart reliably over 20 tries each
-- [ ] A button wakes it from deep sleep, the wake reason is right, and it goes back to sleep on its own
+- [ ] A button wakes it from deep sleep, the wake reason is right (`boot: button wake` in `log.txt`), and it goes back to sleep on its own after `CONVO_MINUTES` (`idle: conversation over - deep sleep`)
 - [ ] Brownout check: motor + Wi-Fi + piezo all at once on battery doesn't reset the board
 
 ## Round 3 — Two keychains end to end
 
-- [ ] Mood and presence changed on A show on B; time how long they take
+- [ ] Mood and presence changed on A show on B's face; only the mood A stops on is sent. Time it: from deep sleep (≤ `POLL_MINUTES`) and in conversation mode (≤ `LIVE_POLL_S` + a few seconds)
 - [ ] A hug from A vibrates B; B's reply hug reaches A and receipt is confirmed
-- [ ] A voice note on A becomes a transcript, then a pet-style message on B's OLED
+- [ ] A voice note on A shows on B as the transcript of what was said, then Pip's reaction, each on screen for at least `READ_S`; a silent recording is not sent
 - [ ] SOS on A: B alarms (motor + piezo), the location comes from A's phone over BLE, and no SOS data reaches the LLM
 - [ ] Space Mode on A stops mood/presence sharing; SOS still works
 - [ ] Weather city can be changed after setup and the forecast updates

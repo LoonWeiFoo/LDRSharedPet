@@ -12,7 +12,7 @@ The token's SHA-256 must match `users/{deviceId}.token_sha256` ([`tools/register
 | Method + path | Caller | Body / query | Returns |
 | --- | --- | --- | --- |
 | `POST /event` | Keychain | `{"event_id", "type", "payload"}` | `{"ok": true}`, plus `"duplicate": true` on a retried `event_id`, or `"dropped": "space_mode"` |
-| `POST /voice?event_id=…` | Keychain | Raw WAV (16 kHz, 16-bit mono), `Content-Type: audio/wav` | `{"ok": true}` |
+| `POST /voice?event_id=…` | Keychain | Raw WAV (16 kHz, 16-bit mono), `Content-Type: audio/wav` | `{"ok": true}`; 429 when the hourly AI cap is reached (the keychain keeps the note and retries) |
 | `GET /poll` | Keychain | — | `{"events": [{"event_id", "type", "from", "payload", "created"}]}`, oldest first, until acked |
 | `POST /ack` | Keychain | `{"event_ids": [...]}` | `{"ok": true, "acked": n}` |
 | `POST /sos` | Phone app | `{"event_id", "lat", "lon", "accuracy_m"}` | `{"ok": true}` |
@@ -33,11 +33,11 @@ The token's SHA-256 must match `users/{deviceId}.token_sha256` ([`tools/register
 
 ## Event types a keychain receives from `/poll`
 
-`mood`, `presence`, `hug`, `checkin`, `sos` (as above) and `companion`: `{"text": "<= 60 ASCII chars", "kind"?: "voice"}`.
+`mood`, `presence`, `hug`, `checkin`, `sos` (as above) and `companion`: `{"text": "<= 60 ASCII chars", "kind"?: "voice"}`. A voice note arrives as two companion events: `<event_id>-pet` with the transcript (`Shon: "..."`, or a "couldn't hear it" line if no speech was found), then `<event_id>-pip` with Pip's reaction (skipped in Space Mode or over the AI cap).
 
 ## Reliability rules
 
-- **Idempotent:** the event ID is the Firestore document ID, so a retried event is reported as a duplicate and never delivered twice. Companion replies use `<event_id>-pet`.
+- **Idempotent:** the event ID is the Firestore document ID, so a retried event is reported as a duplicate and never delivered twice. Companion replies use `<event_id>-pet` (and `<event_id>-pip` for Pip's reaction to a voice note).
 - **At-least-once delivery:** `/poll` keeps returning an event until it's acked. Ack only after the event has been shown or felt.
 - **Ordering:** `/poll` sorts by server time, so offline replays arrive in the order they were sent.
 - **SOS:** the keychain's Wi-Fi `sos` event and the phone's `/sos` share one `event_id`, so the partner gets one alarm, whichever path arrives first.

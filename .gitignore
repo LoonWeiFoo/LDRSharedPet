@@ -1,5 +1,6 @@
 # Device secrets (Wi-Fi, tokens) — commit config.example.py only
 firmware/config.py
+firmware/config_b.py
 firmware/src/config.py
 
 # Cloud secrets
@@ -28,9 +29,8 @@ ui-debug.log
 .DS_Store
 .vscode/
 .idea/
-firmware/config_b.py
-firmware/config.py
-firmware/config_b.py
-software/cloud/.env
 .Rhistory
+
+# Local tooling
 pyproject.toml
+uv.lock

@@ -13,7 +13,7 @@ extra,"10 kOhm resistor",,8,4,,,,"Button pull-ups, only if deep-sleep wake is un
 extra,"100 Ohm resistor",,2,1,,,,"Optional, in series with the piezo"
 extra,"KCD11 2-pin rocker switch (SPST)",,2,1,,,,"Off switch: EN to GND, closed = off"
 extra,"Perfboard / protoboard",,1,,,,,"Buttons + motor driver"
-extra,"STEMMA QT / Qwiic to female-socket cable",,2,1,,,,"OLED on the switchable I2C power port"
+not used,"STEMMA QT / Qwiic cable",,0,0,,,,"Replaced by four soldered 30 AWG wires (W22a-d)"
 extra,"26-30 AWG silicone stranded wire, several colours",,1,,,,,"Flexible internal wiring"
 extra,"Breadboard + jumper wires",,2,1,,,,"Bench prototype"
 extra,"Heat-shrink, Kapton tape, double-sided foam tape",,1,,,,,"Insulation and battery mounting"

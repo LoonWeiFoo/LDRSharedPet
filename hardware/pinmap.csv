@@ -1,5 +1,5 @@
 part,part_pin,feather_pin,gpio,notes
-OLED,VCC / GND / SCL / SDA,STEMMA QT port (3V GND SCL SDA),"SCL 4, SDA 3","I2C address usually 0x3C; check the order printed on your board (often GND-VCC-SCL-SDA); set GPIO 7 LOW before deep sleep to cut its power"
+OLED,VCC / GND / SCL / SDA,"Soldered wires: VCC W22c to driver 3V rail, GND W22d to driver GND rail, SCL W22a, SDA W22b","SCL 4, SDA 3","Address usually 0x3C; check the order printed on your board; mounted pins-down so the firmware turns the image 180 degrees (OLED_FLIP); always powered, put to sleep with poweroff()"
 INMP441 mic,VDD,A3,15,"Set HIGH only while recording; datasheet idle draw (about 1.4 mA) would use almost the whole 1.5 mA budget"
 INMP441 mic,"GND, L/R",GND,,"L/R to GND selects the left channel"
 INMP441 mic,SCK (bit clock),A0,18,"Keep I2S wires under about 10 cm"
@@ -9,8 +9,8 @@ Button B1 Mood,one leg,D5,5,"Diagonal leg to GND; internal pull-up; wakes from d
 Button B2 Hug,one leg,D6,6,"Same"
 Button B3 Menu,one leg,D9,9,"Same"
 Button B4 Talk,one leg,D10,10,"Same; hold B1 + B4 for SOS"
-Motor driver,1 kOhm to 2N2222 base,D11,11,"PWM sets vibration strength"
-Piezo,+ (through optional 100 Ohm),D12,12,"PWM tone; other leg to GND"
+Motor driver,1 kOhm (R1) to MPS2222A base,D11,11,"PWM sets vibration strength; BAT46 (D1) across the motor, stripe to 3V"
+Piezo,either pin (through 100 Ohm R2),D12,12,"PWM tone; other pin to GND; PS1240 has no polarity"
 NeoPixel (on board),,,"data 33, power 21","Set GPIO 21 HIGH to power it; LOW before sleep"
 KCD11 rocker switch,both terminals,EN and GND,,"Closed = off (3.3 V regulator disabled); USB charging still works; the printed I side means off, so mount upside down or ignore markings"
 Battery,JST-PH,Battery jack,,"Fuel gauge over I2C: MAX17048 at 0x36 (or LC709203F at 0x0B on older boards)"

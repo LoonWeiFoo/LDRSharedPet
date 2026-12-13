@@ -4,7 +4,7 @@ The keychains only ever make HTTPS calls to the Cloud Function. The function is 
 
 ![Edge-to-cloud flow](docs/cloud-flow.png)
 
-A sends and goes back to sleep. The function does the AI work, and B collects the reply the next time it wakes. The SOS path (dashed) reaches the function but never goes to Gemini.
+A sends and carries on. The function does the AI work, and B collects the result at its next check: within seconds in conversation mode, or within `POLL_MINUTES` from deep sleep (see [Delivery and battery](../README.md#delivery-and-battery)). The SOS path reaches the function but never goes to Gemini.
 
 | Folder / file | Contents |
 | --- | --- |
@@ -36,9 +36,9 @@ Firestore security rules deny all direct client access. Only the function (using
 1. **Trigger.** `/event` (mood, check-in) or `/voice` (the recorded WAV). Hugs and presence are delivered as they are, without the AI.
 2. **Guards.** If the event is an SOS, skip Gemini entirely. If either person has Space Mode on, deliver the raw event and don't call Gemini. A voice note sent in Space Mode is only transcribed: no profile, no memory, no persona.
 3. **Build the prompt.** It has three parts: the pet persona and output rules, context made only of fields marked `shared: true` plus the memory summary, and this event.
-4. **Call Gemini.** Use a fast, low-cost model (set `GEMINI_MODEL`). For voice notes, the audio goes in the same call, and the reply is JSON with a `transcript` and a `pet_message`.
+4. **Call Gemini.** Use a fast, low-cost model (set `GEMINI_MODEL`). Voice notes take two calls: first a strict word-for-word transcription at temperature 0, with no persona or history, which returns an empty transcript rather than guessing; then Pip's reaction to that transcript.
 5. **Check the output.** The OLED's built-in 8×8 font fits 16 characters × 8 lines, and the pet face takes the top half, so the message is capped at 60 characters. Characters the font can't draw are removed. If Gemini errors or times out, a fallback line is used.
-6. **Store.** Write the companion event to the partner's queue (`<event_id>-pet`) and update the memory summary. The summary stores the pet's line, not the transcript.
+6. **Store.** Write the companion event to the partner's queue (`<event_id>-pet`) and update the memory summary. For a voice note, `<event_id>-pet` carries the transcript (`Shon: "..."`) and `<event_id>-pip` Pip's reaction; the memory only records that a voice note was sent, so the pet can't keep repeating an old line.
 7. **Deliver.** The partner's keychain picks it up on its next wake or poll, shows it, vibrates and sends an ACK.
 
 The prompt template is [`cloud/prompts/companion.txt`](cloud/prompts/companion.txt).
@@ -49,7 +49,7 @@ The prompt template is [`cloud/prompts/companion.txt`](cloud/prompts/companion.t
 - Space Mode blocks both sharing and Gemini calls for that user.
 - Profile fields not marked as shared are never read when building the prompt.
 - The Gemini key lives in the function's secret store, never in the firmware.
-- Requests are capped per device per hour (20 AI calls). That limits API cost and stops a stuck button draining the battery.
+- Requests are capped per device per hour (20 AI calls; a voice note uses two). That limits API cost and stops a stuck button draining the battery. Over the cap, `/voice` returns 429 and the keychain keeps the note to retry.
 
 ## Deploy
 
@@ -66,12 +66,27 @@ firebase functions:secrets:set GEMINI_API_KEY
 firebase deploy --only functions,firestore:rules
 ```
 
-The deploy prints the function URL: paste it into each keychain's `config.py` as `API_URL`. Then register the pair and copy the printed tokens into `config.py` and the phone app:
+The deploy prints the function URL: paste it into each keychain's `config.py` as `API_URL`. Our deployment uses the course project `eecs-e4764-aiot` (see `.firebaserc`). Then register the pair and copy the printed tokens into `config.py` / `config_b.py` and the phone app. Never paste tokens into the repo, a doc or a chat:
 
 ```bash
 gcloud auth application-default login
-GOOGLE_CLOUD_PROJECT=<project-id> python tools/register_pair.py --a-name Shon --b-name <partner>
+GOOGLE_CLOUD_PROJECT=<project-id> cloud/venv/bin/python tools/register_pair.py --a-name Shon --b-name "Partner"
 ```
+
+The pair ID defaults to `pair-1`; running the script again re-registers the same pair with new tokens.
+
+## Clearing test data
+
+From `software/`. This permanently deletes the history; keep `users/` and the `pairs/pair-1` document, which hold the pairing and tokens.
+
+```bash
+firebase firestore:delete "pairs/pair-1/events" --recursive --project eecs-e4764-aiot
+firebase firestore:delete "pairs/pair-1/memory" --recursive --project eecs-e4764-aiot
+firebase firestore:delete "pairs/pair-1/sos"    --recursive --project eecs-e4764-aiot
+firebase firestore:delete "pairs/pair-1/state"  --recursive --project eecs-e4764-aiot   # also clears a stuck Space Mode
+```
+
+On each keychain: `mpremote fs rm :outbox.json :voice.wav :voice.json :state.json`, then `mpremote reset`.
 
 ## Test locally first (no hardware, no Gemini cost)
 

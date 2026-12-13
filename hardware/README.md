@@ -1,6 +1,6 @@
 # Hardware
 
-Both keychains are wired identically. Everything runs from the Feather's 3V and GND pins. The two parts that would drain the battery while idle get switched power: the OLED goes on the STEMMA QT port (GPIO 7 cuts its power), and the mic is powered from a GPIO pin. Adafruit notes that on this board no pins are shared and none are special bootstrapping pins, so every pin used here is safe to use. GPIO numbers come from Espressif's Arduino pin file for this Feather ([source](https://github.com/espressif/arduino-esp32/blob/master/variants/adafruit_feather_esp32s3/pins_arduino.h)).
+Both keychains are wired identically. Everything runs from the Feather's 3V and GND pins. The mic is powered from a GPIO pin so it is off when idle. The OLED is soldered with four wires (W22a–d) to the driver board's 3V and GND rails and the Feather's SCL/SDA, and is put to sleep in software (GPIO 7 still powers the I2C pull-ups). Adafruit notes that on this board no pins are shared and none are special bootstrapping pins, so every pin used here is safe to use. GPIO numbers come from Espressif's Arduino pin file for this Feather ([source](https://github.com/espressif/arduino-esp32/blob/master/variants/adafruit_feather_esp32s3/pins_arduino.h)).
 
 - **Bill of materials:** [`bom.csv`](bom.csv) (what was ordered + extras not on the original BOM)
 - **Pin map:** [`pinmap.csv`](pinmap.csv)
@@ -12,7 +12,7 @@ Both keychains are wired identically. Everything runs from the Feather's 3V and 
 
 | Part | Part pin | Feather pin | GPIO | Notes |
 | --- | --- | --- | --- | --- |
-| OLED | VCC / GND / SCL / SDA | STEMMA QT port | SCL 4, SDA 3 | Address usually 0x3C. Check the pin order printed on your board. GPIO 7 LOW cuts its power. |
+| OLED | VCC / GND / SCL / SDA | W22c to 3V rail, W22d to GND rail, W22a SCL, W22b SDA | SCL 4, SDA 3 | Address usually 0x3C. Mounted pins-down, so the firmware turns the image 180° (`OLED_FLIP` in config.py). |
 | INMP441 mic | VDD | A3 | 15 | HIGH only while recording |
 | INMP441 mic | GND, L/R | GND | | L/R to GND = left channel |
 | INMP441 mic | SCK | A0 | 18 | Keep I2S wires under ~10 cm |
@@ -22,8 +22,8 @@ Both keychains are wired identically. Everything runs from the Feather's 3V and 
 | B2 Hug | one leg | D6 | 6 | Same |
 | B3 Menu | one leg | D9 | 9 | Same |
 | B4 Talk | one leg | D10 | 10 | Same; B1 + B4 held 3 s = SOS |
-| Motor driver | 1 kΩ → 2N2222 base | D11 | 11 | PWM sets strength |
-| Piezo | + (via optional 100 Ω) | D12 | 12 | Other leg to GND |
+| Motor driver | 1 kΩ (R1) → MPS2222A base | D11 | 11 | PWM sets strength; BAT46 (D1) across the motor, stripe to 3V |
+| Piezo | either pin, through 100 Ω (R2) | D12 | 12 | Other pin to GND; the PS1240 has no polarity |
 | NeoPixel (on board) | | | data 33, power 21 | GPIO 21 HIGH to power it |
 | KCD11 rocker | both terminals | EN and GND | | Closed = off; the printed "I" side means off |
 | Battery | JST-PH | Battery jack | | Fuel gauge: MAX17048 at 0x36 (or LC709203F at 0x0B) |
@@ -38,7 +38,7 @@ Still free for later: the BOOT button (GPIO 0), D13 (red LED), A4, A5, SCK/MOSI/
 - Motor red (+) wire → 3V
 - Diode across the motor: **striped end (cathode) to 3V**, other end to the collector. It absorbs the voltage spike when the motor switches off.
 
-The leg order differs between 2N2222 versions. The PN2222A is E-B-C with the flat face toward you, and the P2N2222A is C-B-E. Check the datasheet for the exact part you received, then confirm with the multimeter's diode mode. Base-to-emitter and base-to-collector should each read about 0.6–0.7 V.
+The leg order differs between 2222 versions. The MPS2222A and PN2222A are usually E-B-C with the flat face toward you, and the P2N2222A is C-B-E. Check the datasheet for the exact part you received, then confirm with the multimeter's diode mode. Base-to-emitter and base-to-collector should each read about 0.6–0.7 V.
 
 ## Off switch
 

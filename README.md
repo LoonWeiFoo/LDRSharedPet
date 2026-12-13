@@ -29,7 +29,7 @@ Two identical ESP32-S3 keychains share mood, presence, haptic hugs, voice notes 
 | 6 mm tactile switches | 4 | Mood, Hug, Menu, Talk (SOS = B1 + B4 held 3 s) |
 | INMP441 I2S MEMS mic | 1 | Voice notes for the AI pet |
 | 10 mm coin vibration motor | 1 | Hugs, SOS alert |
-| 2N2222 transistor + diode + 1 kΩ resistor | 1 set | Motor driver |
+| MPS2222A transistor + BAT46 diode + 1 kΩ and 100 Ω resistors | 1 set | Motor driver, piezo resistor |
 | PS1240 passive piezo | 1 | Tones, SOS alarm |
 | 3.7 V 500 mAh LiPo, JST-PH | 1 | Power |
 | KCD11 2-pin rocker switch | 1 | Off switch (EN to GND) |
@@ -40,11 +40,21 @@ The mood colour comes from the NeoPixel on the Feather itself (GPIO 33), so ther
 
 ![Edge-to-cloud flow](software/docs/cloud-flow.png)
 
-The keychains only ever make HTTPS calls to a single Cloud Function. That function is the only thing that reads or writes Firestore and calls Gemini, and it holds the Gemini key. A keychain sends its event and goes back to sleep. The partner's keychain picks up the reply the next time it wakes. SOS goes through the phone app (BLE → GPS → `/sos`) and never reaches Gemini.
+The keychains only ever make HTTPS calls to a single Cloud Function. That function is the only thing that reads or writes Firestore and calls Gemini, and it holds the Gemini key. A keychain sends its event and carries on; the partner's keychain picks it up at its next check (see [Delivery and battery](#delivery-and-battery)). SOS goes through the phone app (BLE → GPS → `/sos`) and never reaches Gemini.
 
-## Battery budget
+## Delivery and battery
 
-The 2-week target on a 500 mAh cell works out to about **1.5 mA average** (500 mAh ÷ 336 h). That's only reachable if the keychain spends most of its time in deep sleep, with the OLED (GPIO 7), mic (GPIO 15) and NeoPixel (GPIO 21) powered off and Wi-Fi used in short bursts. Delivery is therefore "next wake or poll", not instant. The poll interval is set in `config.py` and tuned using the measurements in [TESTING.md](TESTING.md#round-4--battery-and-enclosure).
+A keychain can only receive a message while its Wi-Fi radio is on, and Wi-Fi is the main drain on a 500 mAh cell. So each keychain moves between three states:
+
+| State | Screen | Wi-Fi | Checks for messages | Ends when |
+| --- | --- | --- | --- | --- |
+| **Awake** | on | on | every `LIVE_POLL_S` while live | `AWAKE_SECONDS` (20 s) with no press or message |
+| **Conversation mode** | off | on | every `LIVE_POLL_S` (3–10 s) | `CONVO_MINUTES` (10 min) with no message sent or received |
+| **Deep sleep** | off | off | wakes every `POLL_MINUTES` (1–2 min) | a button press or the timer |
+
+Sending or receiving anything starts (or restarts) conversation mode. In practice the first message after a quiet spell arrives within `POLL_MINUTES`, and replies during an exchange arrive in seconds. Instant delivery *and* weeks of battery would need the radio to sleep between router beacons ("auto light sleep"), which stock MicroPython does not offer.
+
+The original 2-week target (about **1.5 mA average**, 500 mAh ÷ 336 h) needs a long `POLL_MINUTES`. With checks every 1–2 minutes we expect days rather than weeks; [TESTING.md](TESTING.md#round-4--battery-and-enclosure) has the current log to measure it and pick the final settings. A `nosleep` file on the board keeps it in conversation mode permanently (development and demos).
 
 ## Repository layout
 
@@ -56,7 +66,7 @@ ldr-pet/
 │   ├── README.md              ← tools, flashing, button map, power plan, part tests
 │   ├── config.example.py      ← copy to config.py per device (git-ignored)
 │   ├── src/                   ← main, buttons, display, haptics, audio, net, ble, power
-│   └── tests/bringup.py       ← part-by-part bring-up script
+│   └── tests/                 ← bringup.py (part by part), mic_debug.py, tls_test.py
 ├── hardware/
 │   ├── README.md              ← wiring procedure, motor driver, tools
 │   ├── bom.csv · pinmap.csv
@@ -72,4 +82,4 @@ ldr-pet/
 
 ## Secrets
 
-`firmware/config.py`, `software/cloud/.env*` and any service-account JSON are git-ignored. Only `config.example.py` and `.env.example` are committed.
+`firmware/config.py`, `firmware/config_b.py`, `software/cloud/.env*` and any service-account JSON are git-ignored. Only `config.example.py` and `.env.example` are committed. Device tokens, the Wi-Fi password and the Gemini key must never be committed: this repository is public.

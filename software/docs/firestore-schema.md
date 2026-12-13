@@ -32,7 +32,7 @@ pairs/{pairId}/events/{eventId}            # eventId comes from the keychain (de
   type, from, to, payload: map, created: timestamp, delivered: bool, acked: bool
 
 pairs/{pairId}/memory/summary
-  recent: [string]   # last 8 lines: "<event> -> Pip: <reply>"; never transcripts, SOS or location
+  recent: [string]   # last 8 lines: "<event> -> Pip: <reply>", or "<name> sent a voice note"; never transcripts, SOS or location
   updated: timestamp
 
 pairs/{pairId}/sos/{eventId}
