@@ -126,7 +126,14 @@ def ai_allowed(device_id):
     return True
 
 
-def ask_gemini(prompt, audio=None):
+TRANSCRIBE_PROMPT = (
+    "Transcribe the attached voice note word for word, in the language spoken. "
+    "Do not summarise, translate, greet or add anything. If there is no clear speech "
+    "(silence, noise, or too quiet), return an empty transcript. Never guess. "
+    'Reply as JSON: {"transcript": "..."}')
+
+
+def ask_gemini(prompt, audio=None, temperature=0.8):
     """Returns the parsed JSON reply. GEMINI_STUB=1 (in .env.local) returns canned text."""
     if os.environ.get("GEMINI_STUB") == "1":
         return {"transcript": "(stub transcript)", "pet_message": "Pip says: thinking of you!"}
@@ -142,7 +149,7 @@ def ask_gemini(prompt, audio=None):
         model=GEMINI_MODEL.value,
         contents=contents,
         config=types.GenerateContentConfig(
-            response_mime_type="application/json", max_output_tokens=256, temperature=0.8),
+            response_mime_type="application/json", max_output_tokens=256, temperature=temperature),
     )
     return json.loads(resp.text)
 
@@ -225,22 +232,37 @@ def route_voice(req, user):
         raise HttpError(429, "hourly AI limit reached")
 
     private = space_mode(pair, me) or space_mode(pair, partner)
-    if private:
-        # Space Mode: transcribe only - no shared profile, no memory, no persona.
-        prompt = ('Transcribe the attached voice note. Reply as JSON '
-                  '{"transcript": "...", "pet_message": "<the transcript, max %d chars>"}' % MAX_CHARS)
-    else:
-        prompt = build_prompt(pair, me, f"{user.get('nickname', 'Your partner')} sent a voice note",
-                              has_audio=True)
+    name = user.get("nickname", "Your partner")
+    # Step 1: an exact transcript, at low temperature, with nothing else in the prompt
+    # (no history, no persona) so the model cannot fill silence with a guess.
     try:
-        out = ask_gemini(prompt, audio=audio)
-        text = ascii_clip(out.get("pet_message") or out.get("transcript") or FALLBACK)
+        out = ask_gemini(TRANSCRIBE_PROMPT, audio=audio, temperature=0.0)
+        transcript = ascii_clip(out.get("transcript") or "", max(20, MAX_CHARS - len(name) - 4))
     except Exception as e:
-        print("gemini failed:", e)
-        text = f"{user.get('nickname', 'Your partner')} sent a voice note (try again later)"
-    deliver(pair, eid + "-pet", me, partner, "companion", {"text": text, "kind": "voice"})
-    if not private:
-        remember(pair, f"voice note -> Pip: {text}")          # store the pet line, not the transcript
+        print("gemini transcribe failed:", e)
+        deliver(pair, eid + "-pet", me, partner, "companion",
+                {"text": f"{name} sent a voice note (try again later)", "kind": "voice"})
+        return {"ok": True}
+    print(f"voice: {len(audio)} bytes, transcript {len(transcript)} chars")
+    if not transcript:
+        deliver(pair, eid + "-pet", me, partner, "companion",
+                {"text": f"{name} sent a voice note, but Pip couldn't hear it", "kind": "voice"})
+        return {"ok": True}
+    # The partner sees what was actually said...
+    deliver(pair, eid + "-pet", me, partner, "companion",
+            {"text": f'{name}: "{transcript}"', "kind": "voice"})
+    if private:                                    # Space Mode: transcript only, no persona, no memory
+        return {"ok": True}
+    # ...then Pip's short reaction to it (best effort; skipped if the AI cap is hit).
+    if ai_allowed(me):
+        try:
+            out = ask_gemini(build_prompt(pair, me, f'{name} said in a voice note: "{transcript}"'))
+            pip = ascii_clip(out.get("pet_message") or "")
+            if pip:
+                deliver(pair, eid + "-pip", me, partner, "companion", {"text": pip, "kind": "voice"})
+        except Exception as e:
+            print("gemini reply failed:", e)
+    remember(pair, f"{name} sent a voice note")    # not the pet line: avoids repeating itself
     return {"ok": True}
 
 

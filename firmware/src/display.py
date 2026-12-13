@@ -39,6 +39,7 @@ def ascii_only(text):
 
 class Display:
     def __init__(self, i2c, addr=0x3C, flip=True):
+        self.i2c, self.addr, self.flip = i2c, addr, flip
         for _ in range(5):                             # the panel can miss init right after power-up
             try:
                 self.oled = ssd1306.SSD1306_I2C(W, H, i2c, addr=addr)
@@ -47,19 +48,42 @@ class Display:
                 time.sleep_ms(100)
         else:
             raise OSError("OLED not responding")
+        self._setup()
+
+    def _setup(self):
         time.sleep_ms(20)
         self.oled.init_display()                       # second init catches a half-reset panel
-        if flip:                                       # OLED is mounted pins-down: turn 180 degrees
+        if self.flip:                                  # OLED is mounted pins-down: turn 180 degrees
             self.oled.write_cmd(0xA0)                  # mirror columns
             self.oled.write_cmd(0xC0)                  # mirror rows
 
+    def _do(self, fn):
+        """Run one I2C write. If the panel drops off the bus (loose wire, a power dip
+        from the motor), re-initialise it once instead of crashing the whole app."""
+        try:
+            fn()
+            return True
+        except OSError:
+            pass
+        for _ in range(3):
+            time.sleep_ms(100)
+            try:
+                self._setup()
+                fn()
+                print("oled: recovered")
+                return True
+            except OSError:
+                pass
+        print("oled: not responding (check SDA/SCL/VCC wiring)")
+        return False
+
     def on(self):
-        self.oled.poweron()
+        self._do(self.oled.poweron)
 
     def off(self):
         self.oled.fill(0)
-        self.oled.show()
-        self.oled.poweroff()
+        self._do(self.oled.show)
+        self._do(self.oled.poweroff)
 
     # ---- pet face -------------------------------------------------------
     def _face(self, mood, cx=64, cy=16, r=14):
@@ -109,7 +133,7 @@ class Display:
         self._status(battery_pct, offline, space)
         for i, line in enumerate(wrap(ascii_only(text))):
             o.text(line, 0, 32 + 8 * i, 1)
-        o.show()
+        self._do(o.show)
 
     def message(self, title, text):
         o = self.oled
@@ -118,7 +142,7 @@ class Display:
         o.hline(0, 10, W, 1)
         for i, line in enumerate(wrap(ascii_only(text), lines=6)):
             o.text(line, 0, 14 + 8 * i, 1)
-        o.show()
+        self._do(o.show)
 
     def menu(self, title, items, index):
         o = self.oled
@@ -128,4 +152,4 @@ class Display:
         start = max(0, min(index - 2, len(items) - 6))
         for row, i in enumerate(range(start, min(start + 6, len(items)))):
             o.text((">" if i == index else " ") + items[i][: CHARS - 1], 0, 14 + 8 * row, 1)
-        o.show()
+        self._do(o.show)

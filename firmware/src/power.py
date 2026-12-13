@@ -1,7 +1,8 @@
 # Deep sleep, wake sources, peripheral power and the battery fuel gauge.
 #
 # Budget: 500 mAh over 2 weeks = ~1.5 mA average, so the board sleeps between
-# interactions with the OLED (GPIO 7), NeoPixel (GPIO 21) and mic (GPIO 15) off.
+# interactions with the NeoPixel (GPIO 21) and mic (GPIO 15) unpowered. The OLED is
+# wired to the always-on 3V rail, so main.py puts it to sleep (Display.off) before this runs.
 import esp32
 import machine
 from machine import Pin
@@ -53,5 +54,9 @@ class Power:
         # GPIO 5/6/9/10 are RTC-capable on the ESP32-S3. If wake is unreliable,
         # fit external 10 kOhm pull-ups to 3V (the regulator stays on in sleep).
         buttons = tuple(Pin(p[b], Pin.IN, Pin.PULL_UP) for b in ("B1", "B2", "B3", "B4"))
-        esp32.wake_on_ext1(pins=buttons, level=esp32.WAKEUP_ANY_LOW)
+        # MicroPython has no WAKEUP_ANY_LOW constant. On the ESP32-S3, ESP-IDF treats
+        # "all low" as "any low" (the all-low mode only exists on the original ESP32),
+        # so WAKEUP_ALL_LOW wakes the board when any one button is pressed.
+        level = getattr(esp32, "WAKEUP_ANY_LOW", esp32.WAKEUP_ALL_LOW)
+        esp32.wake_on_ext1(pins=buttons, level=level)
         machine.deepsleep(int(minutes * 60_000))

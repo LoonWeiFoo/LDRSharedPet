@@ -19,6 +19,21 @@ def _to16(src: ptr8, dst: ptr8, off: int, n: int):
         dst[off + 2 * i + 1] = src[4 * i + 3]
 
 
+@micropython.viper
+def _peak(buf: ptr8, start: int, end: int) -> int:
+    # loudest 16-bit sample between start and end: ~0-100 means the mic heard nothing
+    p = 0
+    i = start
+    while i < end - 1:
+        v = buf[i] | (buf[i + 1] << 8)
+        if v & 0x8000:
+            v = 0x10000 - v
+        if v > p:
+            p = v
+        i += 2
+    return p
+
+
 def wav_header(n_bytes, rate=RATE):
     return struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", 36 + n_bytes, b"WAVE", b"fmt ",
                        16, 1, 1, rate, rate * 2, 2, 16, b"data", n_bytes)
@@ -53,6 +68,9 @@ class Mic:
             self.pwr.value(0)
         self.buf[0:HEADER] = wav_header(pos - HEADER)
         return memoryview(self.buf)[:pos]
+
+    def peak(self, wav):
+        return _peak(self.buf, HEADER, len(wav))
 
     def seconds(self, wav):
         return (len(wav) - HEADER) / (RATE * 2)

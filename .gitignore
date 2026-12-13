@@ -28,3 +28,9 @@ ui-debug.log
 .DS_Store
 .vscode/
 .idea/
+firmware/config_b.py
+firmware/config.py
+firmware/config_b.py
+software/cloud/.env
+.Rhistory
+pyproject.toml

@@ -13,8 +13,34 @@ import network
 import requests
 
 OUTBOX = "outbox.json"
+HTTP_TIMEOUT_S = 20      # never hang forever on a stalled connection
 VOICE_FILE = "voice.wav"
 VOICE_META = "voice.json"
+
+
+LOG = "log.txt"
+LOG_MAX = 12000          # bytes; the previous log is kept as log.old
+
+
+def log(*args):
+    """Print, and also append to log.txt so you can read what happened while the
+    keychain was asleep / unplugged:  mpremote cat :log.txt"""
+    msg = " ".join(str(a) for a in args)
+    print(msg)
+    try:
+        try:
+            if os.stat(LOG)[6] > LOG_MAX:
+                try:
+                    os.remove("log.old")
+                except OSError:
+                    pass
+                os.rename(LOG, "log.old")
+        except OSError:
+            pass
+        with open(LOG, "a") as f:
+            f.write("%d %s\n" % (time.time(), msg))
+    except OSError:
+        pass
 
 
 def new_event_id(device_id):
@@ -49,18 +75,46 @@ class Net:
         self.outbox = _load(OUTBOX, [])
 
     # ---- Wi-Fi --------------------------------------------------------------
-    def connect(self, timeout_s=12):
-        self.wlan.active(True)
-        if self.wlan.isconnected():
-            return True
-        for ssid, pw in self.cfg.WIFI:
-            self.wlan.connect(ssid, pw)
-            t0 = time.ticks_ms()
-            while time.ticks_diff(time.ticks_ms(), t0) < timeout_s * 1000:
-                if self.wlan.isconnected():
-                    return True
-                time.sleep_ms(200)
+    def _reset_radio(self):
+        # A soft reboot (Ctrl-D, or a restart after a crash) leaves the radio in
+        # whatever state it was in; a half-finished connect then makes the next
+        # connect() fail with "Wifi Internal State Error". Power-cycle the radio.
+        try:
             self.wlan.disconnect()
+        except OSError:
+            pass
+        self.wlan.active(False)
+        time.sleep_ms(300)
+        self.wlan.active(True)
+        time.sleep_ms(300)
+
+    def connect(self, timeout_s=12):
+        try:
+            self.wlan.active(True)
+            if self.wlan.isconnected():
+                return True
+        except OSError:
+            self._reset_radio()
+        for ssid, pw in self.cfg.WIFI:
+            for attempt in range(2):
+                try:
+                    self.wlan.connect(ssid, pw)
+                except OSError as e:                 # radio busy: reset it and try once more
+                    log("wifi:", e, "- resetting radio")
+                    self._reset_radio()
+                    continue
+                t0 = time.ticks_ms()
+                while time.ticks_diff(time.ticks_ms(), t0) < timeout_s * 1000:
+                    if self.wlan.isconnected():
+                        log("wifi: connected to", ssid, "ip", self.wlan.ifconfig()[0])
+                        return True
+                    time.sleep_ms(200)
+                log("wifi: no connection to", ssid, "status", self.wlan.status())
+                try:
+                    self.wlan.disconnect()
+                except OSError:
+                    pass
+                break
         return False
 
     def disconnect(self):
@@ -69,6 +123,9 @@ class Net:
         except OSError:
             pass
         self.wlan.active(False)
+
+    def cfg_verbose(self):
+        return getattr(self.cfg, "VERBOSE", False)
 
     # ---- HTTP helpers -----------------------------------------------------
     def _headers(self, ctype="application/json"):
@@ -81,11 +138,22 @@ class Net:
     def _call(self, method, path, body=None, raw=None, ctype="application/json"):
         url = self.cfg.API_URL + path
         data = raw if raw is not None else (json.dumps(body) if body is not None else None)
-        r = requests.request(method, url, data=data, headers=self._headers(ctype))
+        t0 = time.ticks_ms()
+        try:
+            r = requests.request(method, url, data=data, headers=self._headers(ctype),
+                                 timeout=HTTP_TIMEOUT_S)
+        except TypeError:                      # older requests without timeout=
+            r = requests.request(method, url, data=data, headers=self._headers(ctype))
+        if r.status_code != 200 or path != "/poll" or self.cfg_verbose():
+            log("http:", method, path, "->", r.status_code, "in",
+                  time.ticks_diff(time.ticks_ms(), t0), "ms")
         try:
             if r.status_code >= 300:
                 raise OSError("HTTP %d %s" % (r.status_code, path))
-            return r.json() if r.content else {}
+            try:
+                return r.json() if r.content else {}
+            except ValueError:
+                raise OSError("bad reply from %s (not JSON)" % path)
         finally:
             r.close()
 

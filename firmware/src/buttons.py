@@ -12,6 +12,13 @@ from machine import Pin
 class Buttons:
     def __init__(self, pin_map, long_ms=600, sos_ms=3000, poll_ms=20):
         self._pins = {name: Pin(gpio, Pin.IN, Pin.PULL_UP) for name, gpio in pin_map.items()}
+        # A network call blocks this polling loop for 1-3 s. An interrupt on each
+        # button records the press time, so a quick tap during that block is not lost.
+        self._names = list(self._pins)
+        self._edge = [0] * len(self._names)      # ticks_ms of the last falling edge, 0 = none
+        self._released = {}                      # name -> ticks_ms of the last release seen
+        for i, name in enumerate(self._names):
+            self._pins[name].irq(trigger=Pin.IRQ_FALLING, handler=self._make_irq(i))
         self.long_ms = long_ms
         self.sos_ms = sos_ms
         self.poll_ms = poll_ms
@@ -20,8 +27,14 @@ class Buttons:
         self._talking = False
         self._sos_sent = False
         self.queue = []
+        self.presses = 0          # counts every press, so main.py can tell you started pressing
         self._ready = asyncio.Event()
         self.last_activity = time.ticks_ms()
+
+    def _make_irq(self, i):
+        def handler(_pin):
+            self._edge[i] = time.ticks_ms() or 1
+        return handler
 
     def is_down(self, name):
         return self._pins[name].value() == 0
@@ -31,6 +44,7 @@ class Buttons:
 
     def _emit(self, name, kind):
         self.queue.append((name, kind))
+        self.presses += 1
         self._ready.set()
         self.last_activity = time.ticks_ms()
 
@@ -43,12 +57,21 @@ class Buttons:
     async def run(self):
         while True:
             now = time.ticks_ms()
-            for name, pin in self._pins.items():
-                pressed = pin.value() == 0
+            for i, name in enumerate(self._names):
+                pressed = self._pins[name].value() == 0
+                edge = self._edge[i]
                 if pressed and name not in self._down:
                     self._down[name] = now
                     self.last_activity = now
+                    self._edge[i] = 0
+                elif (not pressed and name not in self._down and edge
+                      and time.ticks_diff(edge, self._released.get(name, edge - 1000)) > 80):
+                    # pressed and released while we were blocked: count it as a tap
+                    self._edge[i] = 0
+                    self._emit(name, "short")
                 elif not pressed and name in self._down:
+                    self._released[name] = now
+                    self._edge[i] = 0
                     held = time.ticks_diff(now, self._down.pop(name))
                     if name == "B4" and self._talking:
                         self._talking = False
