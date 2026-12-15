@@ -275,7 +275,8 @@ class App:
         if self.ble is None:
             from ble import SosLink
             self.ble = SosLink(C)
-        phone_ok = await self.ble.send_sos(eid, timeout_s=30)
+        phone_ok = await self.ble.send_sos(eid, timeout_s=120)
+        log("sos: phone ok =", phone_ok)
         await self.sync()
         msg = "SOS sent" + (" with location" if phone_ok else " (no phone: no location)")
         self.show_home(msg)

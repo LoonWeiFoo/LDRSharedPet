@@ -22,6 +22,8 @@ class SosLink:
         self.sos = aioble.Characteristic(svc, SOS_UUID, read=True, notify=True)
         self.ack = aioble.Characteristic(svc, ACK_UUID, write=True, capture=True)
         aioble.register_services(svc)
+        aioble.core.ble.gatts_set_buffer(self.ack._value_handle, 128)   # accept ACKs up to 128 bytes, not 20
+        aioble.config(mtu=185)                                          # let the phone send it in one packet
 
     async def send_sos(self, event_id, timeout_s=60):
         """Returns True once the phone confirms it has posted the SOS."""
@@ -40,7 +42,13 @@ class SosLink:
             except Exception:
                 pass                                   # phone may not be subscribed; it reads instead
             _, data = await asyncio.wait_for(self.ack.written(), timeout_s)
-            return json.loads(data).get("event_id") == event_id
+            print("BLE ACK got:", data, "expected:", event_id)
+            text = bytes(data).decode().strip()
+            try:
+                got = json.loads(text).get("event_id", "")
+            except ValueError:
+                got = text  # also accept the bare ID, without the JSON
+            return got == event_id
         except (asyncio.TimeoutError, ValueError):
             return False
         finally:
