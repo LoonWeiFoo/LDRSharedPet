@@ -211,11 +211,14 @@ def route_event(req, user):
     if etype in ("mood", "presence"):
         if space_mode(pair, me):
             return {"ok": True, "dropped": "space_mode"}
-        state.set({etype: payload.get(etype), "last_seen": SERVER_TIMESTAMP}, merge=True)
+        update = {etype: payload.get(etype), "last_seen": SERVER_TIMESTAMP}
+        if etype == "mood":
+            update["mood_source"] = "manual"                # a button press; AI suggestions set "ai"
+        state.set(update, merge=True)
     wifi = []
     if etype == "sos":
         wifi = payload.get("wifi") or []                    # router list, used only for the lookup below
-        payload = {}                                        # the partner's keychain still gets no location                                    # location only ever arrives via /sos
+        payload = {}                                        # the partner's keychain still gets no location
 
     if not deliver(pair, eid, me, partner, etype, payload):
         return {"ok": True, "duplicate": True}
@@ -237,6 +240,46 @@ def route_event(req, user):
         companion(pair, me, partner, eid, text)
     return {"ok": True}
 
+AUTO_MOODS = ("happy", "calm", "tired", "busy", "sad")
+MOOD_CONFIDENCE = 0.7          # below this, Pip doesn't change anyone's mood
+
+def transcribe(audio, with_mood):
+    """Call 1: word-for-word transcript, plus a mood guess from it. No persona, no memory."""
+    if os.environ.get("GEMINI_STUB") == "1":
+        return {"transcript": "(stub transcript)", "mood": "none", "confidence": 0.0}
+    global _genai
+    from google import genai
+    from google.genai import types
+    if _genai is None:
+        _genai = genai.Client(api_key=GEMINI_API_KEY.value)
+    prompt = ("Transcribe the attached voice note word for word. Do not guess, add or correct words. "
+              "If there is no clear speech, return an empty transcript.\n")
+    if with_mood:
+        prompt += ("Then, based only on that transcript, classify how the speaker feels right now as "
+                   "exactly one of: happy, calm, tired, busy, sad, or none if no mood is expressed, "
+                   "with your confidence from 0.0 to 1.0.\n"
+                   'Reply as JSON: {"transcript": "...", "mood": "...", "confidence": 0.0}')
+    else:
+        prompt += 'Reply as JSON: {"transcript": "..."}'
+    resp = _genai.models.generate_content(
+        model=GEMINI_MODEL.value,
+        contents=[prompt, types.Part.from_bytes(data=audio, mime_type="audio/wav")],
+        config=types.GenerateContentConfig(response_mime_type="application/json",
+                                           max_output_tokens=256, temperature=0))
+    return json.loads(resp.text)
+
+
+def apply_auto_mood(pair, me, partner, eid, mood):
+    """Set the sender's mood, update the partner's face, and tell the sender so they can change it."""
+    state = pair.collection("state").document(me)
+    if (state.get().to_dict() or {}).get("mood") == mood:
+        print("auto mood: already set")
+        return
+    state.set({"mood": mood, "mood_source": "ai", "last_seen": SERVER_TIMESTAMP}, merge=True)
+    deliver(pair, eid + "-mood", me, partner, "mood", {"mood": mood, "auto": True})
+    deliver(pair, eid + "-moodset", me, me, "mood_set",
+            {"mood": mood, "text": ascii_clip(f"Pip thinks you're {mood}. Press B1 to change")})
+    print("auto mood: set")
 
 def route_voice(req, user):
     eid = req.args.get("event_id")
@@ -244,45 +287,54 @@ def route_voice(req, user):
     if not eid or not audio:
         raise HttpError(400, "event_id and a WAV body are required")
     pair, me, partner = pair_ref(user), user["id"], user["partner_id"]
+    name = user.get("nickname") or "Your partner"
     if pair.collection("events").document(eid + "-pet").get().exists:
         return {"ok": True, "duplicate": True}
     if not ai_allowed(me):
-        raise HttpError(429, "hourly AI limit reached")
+        raise HttpError(429, "hourly AI limit reached")          # keychain keeps the note and retries
 
     private = space_mode(pair, me) or space_mode(pair, partner)
-    name = user.get("nickname", "Your partner")
-    # Step 1: an exact transcript, at low temperature, with nothing else in the prompt
-    # (no history, no persona) so the model cannot fill silence with a guess.
+    with_mood = not private and user.get("auto_mood") is not False
+
+    # Call 1: transcript (+ mood guess)
     try:
-        out = ask_gemini(TRANSCRIBE_PROMPT, audio=audio, temperature=0.0)
-        transcript = ascii_clip(out.get("transcript") or "", max(20, MAX_CHARS - len(name) - 4))
+        out = transcribe(audio, with_mood)
     except Exception as e:
-        print("gemini transcribe failed:", e)
+        print("transcribe failed:", type(e).__name__)
         deliver(pair, eid + "-pet", me, partner, "companion",
-                {"text": f"{name} sent a voice note (try again later)", "kind": "voice"})
+                {"text": ascii_clip(f"{name} sent a voice note (try again later)"), "kind": "voice"})
         return {"ok": True}
-    print(f"voice: {len(audio)} bytes, transcript {len(transcript)} chars")
+    transcript = " ".join(str(out.get("transcript") or "").split())
     if not transcript:
         deliver(pair, eid + "-pet", me, partner, "companion",
-                {"text": f"{name} sent a voice note, but Pip couldn't hear it", "kind": "voice"})
+                {"text": ascii_clip(f"{name} sent a voice note, but Pip couldn't hear it"), "kind": "voice"})
         return {"ok": True}
-    # The partner sees what was actually said...
     deliver(pair, eid + "-pet", me, partner, "companion",
-            {"text": f'{name}: "{transcript}"', "kind": "voice"})
-    if private:                                    # Space Mode: transcript only, no persona, no memory
+            {"text": ascii_clip(f'{name}: "{transcript}"'), "kind": "voice"})
+    if private:
+        return {"ok": True}                                       # Space Mode: transcript only
+    remember(pair, f"{name} sent a voice note")                   # never the transcript itself
+
+    # Confident about the mood: set it and stop here (1 call in total)
+    mood = str(out.get("mood", "")).lower().strip()
+    try:
+        conf = float(out.get("confidence") or 0)
+    except (TypeError, ValueError):
+        conf = 0.0
+    if with_mood and mood in AUTO_MOODS and conf >= MOOD_CONFIDENCE:
+        apply_auto_mood(pair, me, partner, eid, mood)
         return {"ok": True}
-    # ...then Pip's short reaction to it (best effort; skipped if the AI cap is hit).
+
+    # Not sure: Pip reacts instead (call 2), if there's AI budget left
     if ai_allowed(me):
         try:
-            out = ask_gemini(build_prompt(pair, me, f'{name} said in a voice note: "{transcript}"'))
-            pip = ascii_clip(out.get("pet_message") or "")
-            if pip:
-                deliver(pair, eid + "-pip", me, partner, "companion", {"text": pip, "kind": "voice"})
+            r = ask_gemini(build_prompt(pair, me, f'{name} said: "{transcript}"'))
+            text = ascii_clip(r.get("pet_message") or FALLBACK)
         except Exception as e:
-            print("gemini reply failed:", e)
-    remember(pair, f"{name} sent a voice note")    # not the pet line: avoids repeating itself
+            print("pip reaction failed:", type(e).__name__)
+            text = FALLBACK
+        deliver(pair, eid + "-pip", me, partner, "companion", {"text": text})
     return {"ok": True}
-
 
 def route_poll(req, user):
     q = (pair_ref(user).collection("events")

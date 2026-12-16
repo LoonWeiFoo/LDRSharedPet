@@ -20,6 +20,8 @@ The token's SHA-256 must match `users/{deviceId}.token_sha256` ([`tools/register
 | `GET /weather` | Keychain | — | `{"city", "temp_c", "summary"}` (Open-Meteo, no key needed) |
 
 **SOS locations.** For an `sos` event, the function uses the `wifi` router list only to ask Google's Geolocation API for a position. It saves that position with `"source": "wifi"` and sends the partner a Telegram alert. The event delivered to the partner's keychain has an empty payload, with no location. A later `POST /sos` from the phone overwrites the estimate with its GPS fix (`"source": "phone"`). See [sos.md](sos.md).
+**Voice notes and AI mood suggestions.** Each voice note uses one Gemini call. The partner always gets `<event_id>-pet` (the transcript). Then, if Pip is confident about the sender's mood (0.7 or more), the partner gets `<event_id>-mood` (`{"mood", "auto": true}`) and the sender gets `<event_id>-moodset`, a `mood_set` event (`{"mood", "text"}`) they can override with B1. Otherwise the partner gets `<event_id>-pip` (Pip's comment). See [auto-mood.md](auto-mood.md).
+
 ## Event types sent by a keychain
 
 | `type` | `payload` | Delivered to partner | Companion (Gemini) reply |
@@ -33,7 +35,14 @@ The token's SHA-256 must match `users/{deviceId}.token_sha256` ([`tools/register
 
 ## Event types a keychain receives from `/poll`
 
-`mood`, `presence`, `hug`, `checkin`, `sos` (as above) and `companion`: `{"text": "<= 60 ASCII chars", "kind"?: "voice"}`. A voice note arrives as two companion events: `<event_id>-pet` with the transcript (`Shon: "..."`, or a "couldn't hear it" line if no speech was found), then `<event_id>-pip` with Pip's reaction (skipped in Space Mode or over the AI cap).
+`mood`, `presence`, `hug`, `checkin`, `sos` (as above), `companion`: `{"text": "<= 60 ASCII chars", "kind"?: "voice"}`, and `mood_set` (sent **to the sender**, not the partner): `{"mood", "text"}`. A `mood` event set by the AI also carries `"auto": true`.
+
+A voice note uses one Gemini call and always starts with `<event_id>-pet`, a companion event with the transcript (`Shon: "..."`, or a "couldn't hear it" line if no speech was found). Then one of two things follows:
+
+- **Pip is confident about the sender's mood (0.7 or more):** the partner gets `<event_id>-mood` (their face changes), and the sender gets `<event_id>-moodset`, a `mood_set` notice ("Pip thinks you're tired. Press B1 to change"). Pip doesn't comment.
+- **Otherwise:** the partner gets `<event_id>-pip` with Pip's comment, and no mood changes.
+
+In Space Mode only the transcript is sent. See [auto-mood.md](auto-mood.md).
 
 ## Reliability rules
 

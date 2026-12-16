@@ -14,6 +14,7 @@ A sends and carries on. The function does the AI work, and B collects the result
 | [`firebase.json`](firebase.json) | Functions + Firestore + emulator config |
 | [`docs/api.md`](docs/api.md) | Endpoints and event types |
 | [`docs/firestore-schema.md`](docs/firestore-schema.md) | Collections and fields |
+| [`docs/auto-mood.md`](docs/auto-mood.md) | AI mood suggestions from voice notes: design, diagram, testing, limits |
 | [`docs/sos.md`](docs/sos.md) | SOS: Wi-Fi positioning, Telegram alerts, phone GPS, setup and testing |
 | [`docs/ble-contract.md`](docs/ble-contract.md) | Keychain ↔ phone SOS protocol |
 | [`app/`](app/README.md) | Phone app spec and project |
@@ -24,8 +25,8 @@ A sends and carries on. The function does the AI work, and B collects the result
 
 | Path | Holds | Written by |
 | --- | --- | --- |
-| `users/{deviceId}` | Profile fields, each with its own `shared: true/false` flag; weather city | Phone app or the keychain's menu |
-| `pairs/{pairId}/state` | Each user's mood, presence, Space Mode, last seen | Function, on `/event` |
+| `users/{deviceId}` | Profile fields, each with its own `shared: true/false` flag; weather city; `auto_mood` (optional, `false` turns off AI mood suggestions) | Phone app, the keychain's menu, or the Firebase console |
+| `pairs/{pairId}/state` | Each user's mood and who set it (`mood_source`: `manual` for a button press, `ai` for a voice-note suggestion), presence, Space Mode, last seen | Function, on `/event` and on `/voice` |
 | `pairs/{pairId}/events/{eventId}` | type (mood, hug, check-in, voice, companion, sos), from, to, payload, created, delivered, acked | Function |
 | `pairs/{pairId}/memory` | Rolling summary of recent interactions (a few lines) + the last few events | Function, after each companion reply |
 | `pairs/{pairId}/sos/{sosId}` | Location, accuracy, `source` (`wifi` estimate or `phone` GPS), timestamp | Function, on an `sos` event (Wi-Fi estimate) and on `/sos` (phone GPS). The prompt builder never reads it. |
@@ -35,12 +36,16 @@ Firestore security rules deny all direct client access. Only the function (using
 ## Companion pipeline
 
 1. **Trigger.** `/event` (mood, check-in) or `/voice` (the recorded WAV). Hugs and presence are delivered as they are, without the AI.
-2. **Guards.** If the event is an SOS, skip Gemini entirely. If either person has Space Mode on, deliver the raw event and don't call Gemini. A voice note sent in Space Mode is only transcribed: no profile, no memory, no persona.
-3. **Build the prompt.** It has three parts: the pet persona and output rules, context made only of fields marked `shared: true` plus the memory summary, and this event.
-4. **Call Gemini.** Use a fast, low-cost model (set `GEMINI_MODEL`). Voice notes take two calls: first a strict word-for-word transcription at temperature 0, with no persona or history, which returns an empty transcript rather than guessing; then Pip's reaction to that transcript.
+2. **Guards.** If the event is an SOS, skip Gemini entirely. If either person has Space Mode on, deliver the raw event and don't call Gemini. A voice note sent in Space Mode is only transcribed: no mood, no profile, no memory, no persona.
+3. **Moods and check-ins.** The prompt has three parts: the pet persona and output rules, context made only of fields marked `shared: true` plus the memory summary, and this event. Gemini writes Pip's reply.
+4. **Voice notes: one call, then a branch.** A single Gemini call at temperature 0, with no profile or memory, returns the word-for-word transcript (empty rather than guessed), the speaker's mood (happy, calm, tired, busy, sad or none), a confidence from 0 to 1, and a short Pip comment. The partner always gets the transcript. Then:
+    - **Confidence of at least 0.7:** the sender's mood is set (`mood_source: "ai"`), the partner's face changes, and the sender is told "Pip thinks you're tired. Press B1 to change". Pip's comment is not sent.
+    - **Otherwise:** the partner gets Pip's comment instead, and no mood changes.
+
+    This **AI mood suggestion** was added after our professor suggested classifying emotions from messages. Because AI can't read emotions reliably from a few words, it only changes a mood when confident, always tells the sender, and a manual B1 press overrides it. Full design: [`docs/auto-mood.md`](docs/auto-mood.md).
 5. **Check the output.** The OLED's built-in 8×8 font fits 16 characters × 8 lines, and the pet face takes the top half, so the message is capped at 60 characters. Characters the font can't draw are removed. If Gemini errors or times out, a fallback line is used.
-6. **Store.** Write the companion event to the partner's queue (`<event_id>-pet`) and update the memory summary. For a voice note, `<event_id>-pet` carries the transcript (`Shon: "..."`) and `<event_id>-pip` Pip's reaction; the memory only records that a voice note was sent, so the pet can't keep repeating an old line.
-7. **Deliver.** The partner's keychain picks it up on its next wake or poll, shows it, vibrates and sends an ACK.
+6. **Store.** Write the companion event to the partner's queue (`<event_id>-pet`) and update the memory summary. For a voice note, `<event_id>-pet` carries the transcript (`Shon: "..."`), followed by either `<event_id>-mood` (the partner's face) and `<event_id>-moodset` (the notice to the sender), or `<event_id>-pip` (Pip's comment). The memory only records that a voice note was sent, so the pet can't keep repeating an old line.
+7. **Deliver.** The partner's keychain picks it up on its next wake or poll, shows it, vibrates and sends an ACK. The sender's keychain picks up its `mood_set` notice the same way.
 
 The prompt template is [`cloud/prompts/companion.txt`](cloud/prompts/companion.txt).
 
@@ -59,7 +64,8 @@ Sequence diagram, setup, testing and troubleshooting: [`docs/sos.md`](docs/sos.m
 - Profile fields not marked as shared are never read when building the prompt.
 - The Gemini, Telegram and Geolocation keys live in the function's secret store, never in the firmware.
 - The Wi-Fi router list is used only for the position lookup and is not delivered to the partner's keychain. Logs record only status codes for these calls, never coordinates.
-- Requests are capped per device per hour (20 AI calls; a voice note uses two). That limits API cost and stops a stuck button draining the battery. Over the cap, `/voice` returns 429 and the keychain keeps the note to retry.
+- Requests are capped per device per hour (20 AI calls; a voice note uses one). That limits API cost and stops a stuck button draining the battery. Over the cap, `/voice` returns 429 and the keychain keeps the note to retry.
+- The AI never changes a mood silently: every automatic change is shown to the sender, a manual mood always overrides it, and it never runs in Space Mode or for anyone with `auto_mood: false`.
 
 ## Deploy
 

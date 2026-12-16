@@ -73,7 +73,7 @@ Libraries: `machine.I2S`, `neopixel`, `bluetooth`, `asyncio`, `requests` are bui
 
 | Input | Action |
 | --- | --- |
-| **B1** short | Cycle your mood (happy → calm → tired → busy → sad). The NeoPixel shows *your* mood; the face shows your *partner's* last mood. Only the mood you stop on is sent, `MOOD_SETTLE_S` (5 s) after your last press: "Sending…", then "Sent: you feel …" |
+| **B1** short | Cycle your mood (happy → calm → tired → busy → sad). The NeoPixel shows *your* mood; the face shows your *partner's* last mood. Only the mood you stop on is sent, `MOOD_SETTLE_S` (5 s) after your last press: "Sending…", then "Sent: you feel …". B1 also overrides a mood Pip suggested from a voice note (see [AI mood suggestions](../software/docs/auto-mood.md)). |
 | **B2** short | Send a hug |
 | **B3** | Open the menu: presence, Space Mode, check-ins (I'm home / I'm safe / Call me), weather |
 | **B4** hold | Record a voice note (up to `MAX_RECORD_S`); release to send it. The partner sees the transcript, then Pip's reaction |

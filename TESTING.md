@@ -22,6 +22,11 @@ Test in four rounds: each part on its own, one whole keychain, the pair end to e
 - [ ] Weather city can be changed after setup and the forecast updates
 - [ ] Offline replay: turn off B's hotspot, send 3 events from A, reconnect B. All 3 arrive once each, in order (dedupe by event ID).
 - [ ] Swap `config.py` between the units: the pairing follows the config, not the hardware
+- [ ] Voice note with a clear mood ("It's been a really tiring day"): B shows the transcript and its face changes to tired; A shows "Pip thinks you're tired. Press B1 to change" and its LED changes
+- [ ] B1 on A after an AI suggestion: the chosen mood replaces it on B, and Firestore shows `mood_source: manual`
+- [ ] Voice note with no mood ("Remember to buy milk"): B gets the transcript and Pip's comment; no mood changes
+- [ ] Voice note in Space Mode: transcript only, no mood change
+- [ ] Transcripts match exactly what was said
 
 ## Round 4 — Battery and enclosure
 

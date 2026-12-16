@@ -2,7 +2,7 @@
 
 Columbia EECS E4764 AIoT · Fall 2026 · Group 20 (Loon Wei Foo, Tongxuan Li, Aparnna Ajay)
 
-Two identical ESP32-S3 keychains share mood, presence, haptic hugs, voice notes and a discreet SOS. A shared AI pet, powered by Gemini, delivers short personalised messages between the two partners. It only uses information each person has chosen to share. The two keychains have identical hardware and firmware; only `firmware/config.py` (device ID, partner ID, token) is different on each.
+Two identical ESP32-S3 keychains share mood, presence, haptic hugs, voice notes and a discreet SOS. A shared AI pet, powered by Gemini, delivers short personalised messages between the two partners, and can **suggest a mood from what you say in a voice note**, which you can always change. It only uses information each person has chosen to share. The two keychains have identical hardware and firmware; only `firmware/config.py` (device ID, partner ID, token) is different on each.
 
 ![Wiring for one keychain](hardware/wiring/wiring-diagram.png)
 
@@ -26,7 +26,7 @@ Two identical ESP32-S3 keychains share mood, presence, haptic hugs, voice notes 
 | --- | --- | --- |
 | Adafruit Feather ESP32-S3, 4 MB flash / 2 MB PSRAM | 1 | MCU, Wi-Fi, BLE, LiPo charger, battery fuel gauge |
 | Hosyond 0.96" I2C OLED, 128×64 | 1 | Pet face, mood, messages, menus |
-| 6 mm tactile switches | 4 | Mood, Hug, Menu, Talk (SOS = B1 + B4 held 3 s) |
+| 6 mm tactile switches | 4 | Mood (also overrides a mood Pip suggested), Hug, Menu, Talk (SOS = B1 + B4 held 3 s) |
 | INMP441 I2S MEMS mic | 1 | Voice notes for the AI pet |
 | 10 mm coin vibration motor | 1 | Hugs, SOS alert |
 | MPS2222A transistor + BAT46 diode + 1 kΩ and 100 Ω resistors | 1 set | Motor driver, piezo resistor |
@@ -40,7 +40,27 @@ The mood colour comes from the NeoPixel on the Feather itself (GPIO 33), so ther
 
 ![Edge-to-cloud flow](software/docs/cloud-flow.png)
 
-The keychains only ever make HTTPS calls to a single Cloud Function. That function is the only thing that reads or writes Firestore and calls Gemini, and it holds the Gemini key. A keychain sends its event and carries on; the partner's keychain picks it up at its next check (see [Delivery and battery](#delivery-and-battery)). SOS never reaches Gemini: it uses Wi-Fi positioning and Telegram instead (see [SOS](#sos)).
+The keychains only ever make HTTPS calls to a single Cloud Function. That function is the only thing that reads or writes Firestore and calls Gemini, and it holds the Gemini key. A keychain sends its event and carries on; the partner's keychain picks it up at its next check (see [Delivery and battery](#delivery-and-battery)). SOS never reaches Gemini: it uses Wi-Fi positioning and Telegram instead (see [SOS](#sos)). Voice notes take one Gemini call, which can also update the sender's mood (see [AI mood suggestions](#ai-mood-suggestions)).
+
+## AI mood suggestions
+
+*Added in response to our professor's suggestion to use AI to classify emotions from messages.*
+
+Normally you set your mood with B1. When you send a **voice note**, Pip can now do it for you:
+
+1. One Gemini call transcribes the note and classifies how you sound in it: happy, calm, tired, busy or sad, with a confidence from 0 to 1.
+2. **If it is confident (0.7 or more)**, your partner's face changes to that mood, and your keychain tells you: "Pip thinks you're tired. Press B1 to change".
+3. **If it isn't**, nothing changes, and Pip comments on your message instead.
+
+**Why the manual option stays.** AI can't classify emotions reliably from a few words: it only sees the text, not your tone, and misses sarcasm and context. So we implemented the suggestion with flexibility built in:
+
+- the AI only acts when confident
+- it always tells you what it set
+- one press of B1 overrides it
+- it is off in Space Mode
+- each person can turn it off entirely
+
+Design, flow diagram, privacy and limits: [`software/docs/auto-mood.md`](software/docs/auto-mood.md).
 
 ## SOS
 
@@ -88,7 +108,7 @@ ldr-pet/
 └── software/
     ├── README.md              ← cloud + AI companion, deploy steps
     ├── cloud/                 ← Firebase Cloud Function (Python), rules, prompt
-    ├── docs/                  ← sos.md, api.md, firestore-schema.md, ble-contract.md
+    ├── docs/                  ← auto-mood.md, sos.md, api.md, firestore-schema.md, ble-contract.md
     ├── app/                   ← phone app (optional SOS GPS relay) spec and project
     └── tools/fake_keychain.py ← two simulated keychains for testing without hardware
 ```

@@ -193,6 +193,16 @@ class App:
             text, buzz = "%s: %s" % (who, pl.get("text", "")), self.hap.tap
         elif t == "companion":
             text, buzz = pl.get("text", ""), self.hap.chirp
+        elif t == "mood_set":  # Pip set MY mood from my voice note
+            m = pl.get("mood")
+            if m in MOODS:
+                self.state["mood"] = m
+                self.state["sent_mood"] = m  # B1 starts from here and won't re-send it
+                self.save()
+                self.led()  # LED shows my new mood
+            text, buzz = pl.get("text", "Pip updated your mood"), self.hap.tap
+        if text is None:
+            return
         if text is None:
             return
         if not show:
