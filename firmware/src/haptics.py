@@ -7,7 +7,7 @@ class Haptics:
     def __init__(self, motor_gpio, piezo_gpio, strength=45000):
         self.motor = PWM(Pin(motor_gpio), freq=1000, duty_u16=0)
         self.piezo = PWM(Pin(piezo_gpio), freq=3000, duty_u16=0)
-        self.strength = strength          # 0..65535; lower = gentler + less current
+        self.strength = strength # 0..65535; lower = gentler + less current
 
     async def buzz(self, pattern):
         """pattern: list of (on_ms, off_ms)."""

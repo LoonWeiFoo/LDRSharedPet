@@ -1,4 +1,4 @@
-# Sesame robot faces for the OLED, shrunk from the 128x64 originals (box filter, 0.72x).
+# Sesame robot faces for the OLED (taken from my previous project that I did), shrunk from the 128x64 originals
 # 89 x 23 px each, framebuf.MONO_HLSB (row-major, MSB = leftmost pixel, 12 bytes per row).
 # Drawn at the top of the face band (rows 8-30), centred; rows 0-7 stay free for battery / SP.
 # Mapping: happy = cute, calm = idle, tired = hibernate, busy = focused, sad = sad.

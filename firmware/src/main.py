@@ -1,16 +1,12 @@
 # LDR Pet keychain - main state machine.
-#   boot / wake -> sync (send outbox, upload voice, poll inbox) -> interact while
-#   buttons are in use -> final sync if anything was queued -> deep sleep.
-#   Conversation mode: once a message is sent or received, stay live (screen off,
-#   Wi-Fi up, polling every LIVE_POLL_S) for CONVO_MINUTES before deep sleep.
-#
-# Face = partner's last mood, LED = your mood.
-# Button map:  B1 short = next mood   B2 short = send hug   B3 = menu
-#              B4 hold = record voice note   B1 + B4 held 3 s = SOS
-# In the menu:  B3 = next item   B2 = select   B1 = back
-#
+# a. boot / wake -> sync (send outbox, upload voice, poll inbox) -> interact while buttons are in use -> final sync if anything was queued -> deep sleep.
+# b. Conversation mode: once a message is sent or received, stay live (screen off, Wi-Fi up, polling every LIVE_POLL_S) for CONVO_MINUTES before deep sleep.
+# c. Face = partner's last mood, LED = your mood.
+# d. Button map:  B1 short = next mood   B2 short = send hug   B3 = menu B4 hold = record voice note   B1 + B4 held 3 s = SOS
+# e. In the menu:  B3 = next item   B2 = select   B1 = back
 # Development: create an empty file called "nosleep" on the board
-# (mpremote touch :nosleep) to stay awake at the REPL instead of sleeping.
+# We used (mpremote touch :nosleep) to stay make the keychain stay awake at the REPL instead of sleeping.
+
 import asyncio
 import json
 import os
@@ -59,12 +55,12 @@ def load_state():
 class App:
     def __init__(self):
         p = C.PINS
-        self.power = Power(C)                        # I2C pull-ups + NeoPixel on, mic off
-        time.sleep_ms(250)                           # let the OLED power up and reset
+        self.power = Power(C)   # I2C pull-ups + NeoPixel on, mic off
+        time.sleep_ms(250)  # OLED power up and reset
         self.i2c = I2C(0, scl=Pin(p["SCL"]), sda=Pin(p["SDA"]), freq=400_000)
         try:
             self.disp = Display(self.i2c, flip=getattr(C, "OLED_FLIP", True))
-        except OSError as e:                         # no screen: keep working (buzz, LED, sync)
+        except OSError as e: # no screen: keep working (buzz, LED, sync)
             log("oled: missing at boot -", e)
             self.disp = NoDisplay()
         self.np = neopixel.NeoPixel(Pin(p["NEOPIXEL"]), 1)
@@ -72,18 +68,18 @@ class App:
         self.btn = Buttons({k: p[k] for k in ("B1", "B2", "B3", "B4")})
         self.mic = Mic(p, C.MAX_RECORD_S)
         self.net = Net(C)
-        self.ble = None                              # created on first SOS only
+        self.ble = None  # created on first SOS only
         self.state = load_state()
         self.offline = False
         self.dirty = bool(self.net.outbox)
         self.busy = False
-        self.menu_index = None                       # None = menu closed
-        self.convo_until = time.ticks_ms()           # conversation mode off
-        self.mood_changed_at = None                  # mood picked but not sent yet
-        self.sent_note = None                        # "Sent: ..." to show after the send
-        self.t_status = None                         # when your own status line went up
+        self.menu_index = None   # None = menu closed
+        self.convo_until = time.ticks_ms()  # Switch off convo mode
+        self.mood_changed_at = None # Mood picked but not sent yet
+        self.sent_note = None  # "Sent: ..." to show after the send
+        self.t_status = None  # When own status line went up
 
-    # ---- helpers -------------------------------------------------------------
+#Helper functions
     def save(self):
         with open(STATE_FILE, "w") as f:
             json.dump(self.state, f)
@@ -97,7 +93,7 @@ class App:
             self.state["last_msg"] = text
             self.save()
         batt = self.power.battery(self.i2c)
-        # The face shows your PARTNER's last known mood; your own mood is the LED colour.
+        # Face shows your PARTNER's last known mood
         self.disp.home(self.state["partner_mood"], self.state["last_msg"],
                        batt[1] if batt else None, self.offline, self.state["space"])
 
@@ -107,7 +103,7 @@ class App:
         self.start_convo()
         return eid
 
-    # ---- cloud sync ----------------------------------------------------------
+    #Cloud sync
     async def sync(self, quiet=False):
         if not quiet:
             log("sync: connecting")
@@ -123,33 +119,31 @@ class App:
         self.offline = False
         try:
             self.net.flush()
-            if self.sent_note:                       # the cloud accepted your mood
+            if self.sent_note: # Cloud Mood acceptance
                 self.status_line(self.sent_note)
                 self.sent_note = None
             try:
                 self.net.upload_voice()
-            except OSError as e:                     # e.g. 429 hourly AI cap: keep the note,
-                log("sync: voice kept for later:", e)   # retry next sync, still poll
+            except OSError as e:  # e.g. 429 hourly AI cap: keep the note,
+                log("sync: voice kept for later:", e) # retry next sync, still poll
             events = self.net.poll()
             done = []
-            # Show each message for at least READ_S seconds. Older moods replaced by a
-            # newer one in the same batch are applied silently; if you start pressing
-            # buttons, the rest are applied silently too so the screen is yours.
+            # Show each message for at least READ_S seconds. Older moods replaced by a newer one in the same batch are applied silently; if you start pressing buttons, the rest are applied silently too so the screen is yours.
             read_ms = int(getattr(C, "READ_S", 2) * 1000)
             last_mood = -1
             for i, ev in enumerate(events):
                 if ev.get("type") == "mood":
                     last_mood = i
             presses = self.btn.presses
-            t_shown = self.t_status                  # when the last message went on screen
+            t_shown = self.t_status  # when the last message went on screen
             self.t_status = None
             for i, ev in enumerate(events):
                 show = not (ev.get("type") == "mood" and i != last_mood)
-                if show and t_shown is not None:     # let the previous one be read first
+                if show and t_shown is not None: # let previous one be read first
                     left = read_ms - time.ticks_diff(time.ticks_ms(), t_shown)
                     if left > 0:
                         await asyncio.sleep_ms(left)
-                if self.btn.presses != presses:      # you started using the buttons
+                if self.btn.presses != presses: # Started using buttons
                     show = False
                 if show:
                     t_shown = time.ticks_ms()
@@ -160,10 +154,10 @@ class App:
             if events or not quiet:
                 log("sync: ok,", len(events), "new")
             return len(events)
-        except Exception as e:                       # any failure: stay usable, retry later
+        except Exception as e: # any failure: stay usable, retry later
             log("sync failed:", repr(e))
             self.offline = True
-            self.net.disconnect()                    # start the next try from a clean radio
+            self.net.disconnect()  # Start next try from a clean radio
             return 0
         # Wi-Fi stays connected between checks (reconnecting every few seconds costs
         # 2-4 s and more battery); deep sleep switches the radio off anyway.
@@ -209,11 +203,11 @@ class App:
             self.state["last_msg"] = text
             self.save()
             return
-        self.disp.on()                                 # wake the screen before buzzing
+        self.disp.on()  #Wake the screen before buzzing
         self.show_home(text)
         if buzz:
             await buzz()
-        self.btn.last_activity = time.ticks_ms()      # keep the screen up so it can be read
+        self.btn.last_activity = time.ticks_ms()  #Keep the screen up so it can be read
 
     # ---- actions ---------------------------------------------------------------
     async def next_mood(self):
@@ -221,7 +215,7 @@ class App:
         self.state["mood"] = MOODS[i]
         self.save()
         self.led()
-        self.mood_changed_at = time.ticks_ms()        # sent once you stop on it (commit_mood)
+        self.mood_changed_at = time.ticks_ms()  # Sent once stopped
         self.show_home("You feel %s" % self.state["mood"])
 
     def commit_mood(self, force=False):
@@ -244,7 +238,7 @@ class App:
         self.state["sent_mood"] = mood
         self.send("mood", {"mood": mood})
         self.save()
-        self.sent_note = "Sent: you feel %s" % mood   # shown once the cloud has it
+        self.sent_note = "Sent: you feel %s" % mood # Shown once the cloud has it
         self.status_line("Sending: you feel %s" % mood)
 
     def status_line(self, text):
@@ -297,7 +291,7 @@ class App:
         self.show_home(msg)
         await self.sync()
 
-    # ---- menu ------------------------------------------------------------------
+#Menu
     def menu_items(self):
         return ["Presence: " + self.state["presence"],
                 "Space Mode: " + ("on" if self.state["space"] else "off")] + \
@@ -350,7 +344,7 @@ class App:
                 self.net.disconnect()
         self.disp.message("Weather", text)
 
-    # ---- loops -------------------------------------------------------------------
+#Loops
     async def ui(self):
         while True:
             name, kind = await self.btn.get()
@@ -414,10 +408,8 @@ class App:
                 self.show_home()
             self.dirty = True       # check for messages ~3 s after the wake press, like a real wake
 
-    # ---- conversation mode -------------------------------------------------------
-    # After any message is sent or received, stay reachable (live) for CONVO_MINUTES
-    # so a back-and-forth arrives in seconds; then go back to deep sleep and
-    # check every POLL_MINUTES, which keeps the battery going for days.
+#Convo mode
+    # After any message is sent or received, stay reachable (live) for CONVO_MINUTES so a back-and-forth arrives in seconds; then go back to deep sleep and check every POLL_MINUTES, which keeps the battery going for days.
     def start_convo(self):
         self.convo_until = time.ticks_add(time.ticks_ms(),
                                           int(getattr(C, "CONVO_MINUTES", 10) * 60_000))
@@ -494,9 +486,9 @@ def start():
         except Exception:
             pass
         if not _exists("nosleep"):
-            time.sleep(5)                             # window to Ctrl-C over USB
+            time.sleep(5) # window to Ctrl-C over USB
             try:
-                Power(C).sleep(1)                     # buttons can still wake it
+                Power(C).sleep(1)  # buttons can still wake it
             except Exception:
                 import machine
                 machine.deepsleep(60_000)

@@ -1,7 +1,7 @@
 # bringup.py - part-by-part bring-up for the soldered Shared LDR Pet keychain
 # Board: Adafruit Feather ESP32-S3 (MicroPython, ESP32_GENERIC_S3 build)
-#
-# Wiring this matches (the soldered prototype, not the old STEMMA QT plan):
+
+# Wiring this matches (the soldered prototype, not the old STEMMA QT plan): we conceptualized the tests ourselves, AI organised this
 #   OLED    VCC -> driver 3V rail (W22c), GND -> driver GND rail (W22d)
 #           SCL -> GPIO4 (W22a), SDA -> GPIO3 (W22b); mounted pins-down, so the image is turned 180 degrees (OLED_FLIP)
 #   Mic     SCK A0/GPIO18, WS A1/GPIO17, SD A2/GPIO16, VDD A3/GPIO15 (GPIO-powered), L/R -> GND
@@ -17,15 +17,15 @@
 from machine import Pin, I2C, PWM, I2S
 import time, struct
 
-PIN_I2C_PWR = 7          # powers the Feather's I2C pull-ups
+PIN_I2C_PWR = 7 # powers the Feather's I2C pull-ups
 PIN_SCL, PIN_SDA = 4, 3
 PIN_MIC_VDD = 15
 PIN_SCK, PIN_WS, PIN_SD = 18, 17, 16
 BUTTONS = (("B1 Mood", 5), ("B2 Hug", 6), ("B3 Menu", 9), ("B4 Talk", 10))
 PIN_MOTOR, PIN_PIEZO = 11, 12
 PIN_NEO_PWR, PIN_NEO = 21, 33
-FUEL_GAUGE = 0x36        # MAX17048 on the Feather
-OLED_FLIP = True         # mounted pins-down: turn the image 180 degrees
+FUEL_GAUGE = 0x36 # MAX17048 on the Feather
+OLED_FLIP = True # mounted pins-down: turn the image 180 degrees
 
 results = {}
 i2c = None
@@ -73,8 +73,8 @@ def test_oled():
     import ssd1306
     oled = ssd1306.SSD1306_I2C(128, 64, i2c, addr=addr)
     if OLED_FLIP:
-        oled.write_cmd(0xA0)         # mirror columns
-        oled.write_cmd(0xC0)         # mirror rows -> 180 degree turn
+        oled.write_cmd(0xA0)  # mirror columns
+        oled.write_cmd(0xC0)# mirror rows -> 180 degree turn
         # (ssd1306.rotate(True) is the driver's normal orientation, so it doesn't flip)
     oled.fill(0)
     oled.rect(0, 0, 128, 64, 1)
@@ -179,8 +179,7 @@ def test_mic(seconds=6):
     mic = I2S(0, sck=Pin(PIN_SCK), ws=Pin(PIN_WS), sd=Pin(PIN_SD), mode=I2S.RX,
               bits=32, format=I2S.MONO, rate=16000, ibuf=8000)
     buf = bytearray(1024)
-    # The INMP441 sends junk for its first ~85 ms after the clocks start; throw
-    # away half a second so it doesn't count as "quiet".
+    # The INMP441 sends junk for its first ~85 ms after the clocks start; throw away half a second so it doesn't count as "quiet".
     t_warm = time.ticks_ms()
     while time.ticks_diff(time.ticks_ms(), t_warm) < 500:
         mic.readinto(buf)

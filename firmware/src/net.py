@@ -1,9 +1,7 @@
-# Wi-Fi + HTTPS to the Cloud Function, with an outbox saved to flash so
-# nothing is lost while offline. Every event carries a unique event_id so
+# Wi-Fi + HTTPS to the Cloud Function, with an outbox saved to flash so nothing is lost while offline. Every event carries a unique event_id so
 # the cloud can drop duplicates when an event is retried.
 #
-# Note: MicroPython's `requests` is blocking; button polling pauses during a
-# request. Keep syncs short and batch events into one wake.
+# Note: MicroPython's `requests` is blocking; button polling pauses during a request. Keep syncs short and batch events into one wake.
 import json
 import os
 import time
@@ -13,13 +11,13 @@ import network
 import requests
 
 OUTBOX = "outbox.json"
-HTTP_TIMEOUT_S = 20      # never hang forever on a stalled connection
+HTTP_TIMEOUT_S = 20 # never hang indefinitely on a stalled connection
 VOICE_FILE = "voice.wav"
 VOICE_META = "voice.json"
 
 
 LOG = "log.txt"
-LOG_MAX = 12000          # bytes; the previous log is kept as log.old
+LOG_MAX = 12000  # bytes; the previous log is kept as log.old
 
 
 def log(*args):
@@ -74,11 +72,9 @@ class Net:
         self.wlan = network.WLAN(network.STA_IF)
         self.outbox = _load(OUTBOX, [])
 
-    # ---- Wi-Fi --------------------------------------------------------------
+    #Wifi
     def _reset_radio(self):
-        # A soft reboot (Ctrl-D, or a restart after a crash) leaves the radio in
-        # whatever state it was in; a half-finished connect then makes the next
-        # connect() fail with "Wifi Internal State Error". Power-cycle the radio.
+        # A soft reboot (Ctrl-D, or a restart after a crash) leaves the radio in whatever state it was in; a half-finished connect then makes the next connect() fail with "Wifi Internal State Error". Power-cycle the radio.
         try:
             self.wlan.disconnect()
         except OSError:
@@ -99,7 +95,7 @@ class Net:
             for attempt in range(2):
                 try:
                     self.wlan.connect(ssid, pw)
-                except OSError as e:                 # radio busy: reset it and try once more
+                except OSError as e: # If radio busy: reset it and try once more
                     log("wifi:", e, "- resetting radio")
                     self._reset_radio()
                     continue
@@ -142,7 +138,7 @@ class Net:
         try:
             r = requests.request(method, url, data=data, headers=self._headers(ctype),
                                  timeout=HTTP_TIMEOUT_S)
-        except TypeError:                      # older requests without timeout=
+        except TypeError:
             r = requests.request(method, url, data=data, headers=self._headers(ctype))
         if r.status_code != 200 or path != "/poll" or self.cfg_verbose():
             log("http:", method, path, "->", r.status_code, "in",
@@ -211,13 +207,13 @@ def wifi_scan(max_aps=12):
     wlan = network.WLAN(network.STA_IF)
     wlan.active(True)
     try:
-        nets = wlan.scan()          # (ssid, bssid, channel, rssi, security, hidden)
+        nets = wlan.scan() # (ssid, bssid, channel, rssi, security, hidden)
     except OSError:
         return []
-    nets.sort(key=lambda n: n[3], reverse=True)          # strongest first
+    nets.sort(key=lambda n: n[3], reverse=True) # strongest first
     aps = []
     for n in nets:
-        if n[0].endswith(b"_nomap"):                     # owner opted out of location services
+        if n[0].endswith(b"_nomap"): # Opt out of location services
             continue
         aps.append({"macAddress": ":".join("%02x" % b for b in n[1]),
                     "signalStrength": n[3], "channel": n[2]})

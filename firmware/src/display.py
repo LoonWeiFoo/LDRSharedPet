@@ -23,7 +23,7 @@ def _face_fb(mood):
 def wrap(text, width=CHARS, lines=4):
     out, cur = [], ""
     for word in text.split():
-        while len(word) > width:                      # hard-split very long words
+        while len(word) > width: # hard-split very long words
             if cur:
                 out.append(cur)
                 cur = ""
@@ -51,7 +51,7 @@ def ascii_only(text):
 class Display:
     def __init__(self, i2c, addr=0x3C, flip=True):
         self.i2c, self.addr, self.flip = i2c, addr, flip
-        for _ in range(5):                             # the panel can miss init right after power-up
+        for _ in range(5):  # the panel can miss init right after power-up
             try:
                 self.oled = ssd1306.SSD1306_I2C(W, H, i2c, addr=addr)
                 break
@@ -98,7 +98,7 @@ class Display:
 
     # ---- pet face -------------------------------------------------------
     def _face(self, mood, *args, **kwargs):
-        # Centred, starting at row FACE_TOP: rows 0-7 stay free for battery / SP.
+        #Centred, starting at row FACE_TOP: rows 0-7 stay free for battery / SP.
         self.oled.blit(_face_fb(mood), (128 - FACE_W) // 2, FACE_TOP)
 
     def _status(self, battery_pct=None, offline=False, space=False):

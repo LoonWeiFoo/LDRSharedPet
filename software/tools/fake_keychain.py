@@ -9,6 +9,8 @@ mood + companion, hug, dedupe, offline replay order, Space Mode, SOS via phone.
   3. python fake_keychain.py --api http://127.0.0.1:5001/demo-ldr/us-central1/api \
        --token-a tokA --token-b tokB
 """
+
+#REFERENCED FROM THE WORKING MAIN THIS IS JUST FOR TESTING
 import argparse
 import secrets
 import sys

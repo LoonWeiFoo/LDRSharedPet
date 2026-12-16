@@ -51,7 +51,7 @@ def attempt(timeout):
         s = ctx.wrap_socket(s, server_hostname=host)
         print(" tls ", ms(t), "ms")
         s.write(b"GET %s HTTP/1.0\r\nHost: %s\r\n\r\n" % (path, host))
-        print(" reply", s.readline())   # expect 401: no token sent, that's fine
+        print(" reply", s.readline()) # 401: no token sent
         s.close()
         print(" OK")
     except Exception as e:

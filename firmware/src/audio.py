@@ -7,13 +7,12 @@ from machine import Pin, I2S
 
 RATE = 16000
 HEADER = 44
-CHUNK = 2048            # bytes of 32-bit samples per read (512 samples)
+CHUNK = 2048 # bytes of 32-bit samples per read (512 samples)
 
 
 @micropython.viper
 def _to16(src: ptr8, dst: ptr8, off: int, n: int):
-    # INMP441 sends 24-bit audio left-aligned in 32-bit little-endian frames;
-    # keep the top 16 bits of each sample.
+    # INMP441 sends 24-bit audio left-aligned in 32-bit little-endian frames; keep the top 16 bits of each sample.
     for i in range(n):
         dst[off + 2 * i] = src[4 * i + 2]
         dst[off + 2 * i + 1] = src[4 * i + 3]
@@ -21,7 +20,7 @@ def _to16(src: ptr8, dst: ptr8, off: int, n: int):
 
 @micropython.viper
 def _peak(buf: ptr8, start: int, end: int) -> int:
-    # loudest 16-bit sample between start and end: ~0-100 means the mic heard nothing
+    #loudest 16-bit sample between start and end: ~0-100 means the mic heard nothing
     p = 0
     i = start
     while i < end - 1:
@@ -43,7 +42,7 @@ class Mic:
     def __init__(self, pins, max_s=5):
         self.pins = pins
         self.pwr = Pin(pins["MIC_PWR"], Pin.OUT, value=0)
-        # Allocate once at boot; with SPIRAM enabled this large buffer lives in PSRAM.
+        #Allocate once at boot; with SPIRAM enabled this large buffer lives in PSRAM.
         self.buf = bytearray(HEADER + RATE * 2 * max_s)
         self.chunk = bytearray(CHUNK)
 

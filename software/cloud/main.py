@@ -1,7 +1,6 @@
 """LDR Pet - Cloud Function (Firebase, Python).
 
-The single edge-to-cloud interface. Keychains and phone apps only ever call
-this function; it alone reads/writes Firestore and calls Gemini.
+The single edge-to-cloud interface. Keychains and phone apps only ever call this function; it alone reads/writes Firestore and calls Gemini.
 
 Routes (all under the function URL, e.g. .../api/event):
   POST /event      keychain event (mood, presence, hug, checkin, space_mode, sos)
@@ -33,27 +32,28 @@ from google.cloud.firestore import SERVER_TIMESTAMP
 initialize_app()
 options.set_global_options(max_instances=5)
 
+#ALL SECRET PARAMS - you gotta make your own API keys
 GEMINI_API_KEY = SecretParam("GEMINI_API_KEY")
-GEMINI_MODEL = StringParam("GEMINI_MODEL")          # set in .env to a current fast Gemini model id
+GEMINI_MODEL = StringParam("GEMINI_MODEL") # set in .env to a current fast Gemini model id
 TELEGRAM_BOT_TOKEN = SecretParam("TELEGRAM_BOT_TOKEN")
-TELEGRAM_CHATS = StringParam("TELEGRAM_CHATS", default="")   # "keychain-a:123,keychain-b:456"
-NTFY_TOPICS = StringParam("NTFY_TOPICS", default="")         # "keychain-a:topic,keychain-b:topic"
+TELEGRAM_CHATS = StringParam("TELEGRAM_CHATS", default="") # "keychain-a:123,keychain-b:456"
+NTFY_TOPICS = StringParam("NTFY_TOPICS", default="") # "keychain-a:topic,keychain-b:topic"
 NTFY_TOKEN = SecretParam("NTFY_TOKEN")
 GEOLOCATION_API_KEY = SecretParam("GEOLOCATION_API_KEY")
 
 KEYCHAIN_TYPES = {"mood", "presence", "hug", "checkin", "space_mode", "sos"}
-COMPANION_TYPES = {"mood", "checkin"}                # voice is handled by /voice
-MAX_CHARS = 60                                       # OLED: 16 chars x 4 lines under the face
+COMPANION_TYPES = {"mood", "checkin"} # voice is handled by /voice
+MAX_CHARS = 60  # OLED: 16 chars x 4 lines under the face - oled limitations
 AI_CALLS_PER_HOUR = 20
 MEMORY_LINES = 8
-FALLBACK = "Pip passes on a little hello!"
+FALLBACK = "Pip passes on a little hello!" #Default if AI cannot decide
 PROMPT = string.Template((Path(__file__).parent / "prompts" / "companion.txt").read_text())
 
 _db = None
 _genai = None
 
 
-# --------------------------------------------------------------------------- helpers
+#Helpers
 def db():
     global _db
     if _db is None:
@@ -118,7 +118,7 @@ def deliver(pair, event_id, sender, to, etype, payload):
         return False
 
 
-# --------------------------------------------------------------------------- Gemini
+#Gemini
 def ai_allowed(device_id):
     """Per-device hourly cap: limits API cost and a stuck button draining the battery."""
     ref = db().collection("users").document(device_id)
@@ -196,7 +196,7 @@ def companion(pair, sender_id, to_id, event_id, event_text):
     remember(pair, f"{event_text} -> Pip: {text}")
 
 
-# --------------------------------------------------------------------------- routes
+#Routes
 def route_event(req, user):
     body = req.get_json(silent=True) or {}
     eid, etype, payload = body.get("event_id"), body.get("type"), body.get("payload") or {}
@@ -213,12 +213,12 @@ def route_event(req, user):
             return {"ok": True, "dropped": "space_mode"}
         update = {etype: payload.get(etype), "last_seen": SERVER_TIMESTAMP}
         if etype == "mood":
-            update["mood_source"] = "manual"                # a button press; AI suggestions set "ai"
+            update["mood_source"] = "manual" # a button press; AI suggestions set "ai"
         state.set(update, merge=True)
     wifi = []
     if etype == "sos":
-        wifi = payload.get("wifi") or []                    # router list, used only for the lookup below
-        payload = {}                                        # the partner's keychain still gets no location
+        wifi = payload.get("wifi") or []  # router list, used only for the lookup below
+        payload = {}  # the partner's keychain still gets no location
 
     if not deliver(pair, eid, me, partner, etype, payload):
         return {"ok": True, "duplicate": True}
@@ -291,7 +291,7 @@ def route_voice(req, user):
     if pair.collection("events").document(eid + "-pet").get().exists:
         return {"ok": True, "duplicate": True}
     if not ai_allowed(me):
-        raise HttpError(429, "hourly AI limit reached")          # keychain keeps the note and retries
+        raise HttpError(429, "hourly AI limit reached") # keychain keeps the note and retries
 
     private = space_mode(pair, me) or space_mode(pair, partner)
     with_mood = not private and user.get("auto_mood") is not False
@@ -312,10 +312,10 @@ def route_voice(req, user):
     deliver(pair, eid + "-pet", me, partner, "companion",
             {"text": ascii_clip(f'{name}: "{transcript}"'), "kind": "voice"})
     if private:
-        return {"ok": True}                                       # Space Mode: transcript only
-    remember(pair, f"{name} sent a voice note")                   # never the transcript itself
+        return {"ok": True}  # Space Mode: transcript only
+    remember(pair, f"{name} sent a voice note")  # never transcript itself
 
-    # Confident about the mood: set it and stop here (1 call in total)
+    #If AI mood classification is Confident about the mood: set it and stop here (1 call in total)
     mood = str(out.get("mood", "")).lower().strip()
     try:
         conf = float(out.get("confidence") or 0)
@@ -404,7 +404,7 @@ def telegram_text(partner_id, text):
 
 def geolocate(aps):
     """Wi-Fi scan -> (lat, lon, accuracy_m), or None if Google can't place it."""
-    if len(aps) < 2:                                     # Google needs at least two routers
+    if len(aps) < 2: # since Google needs at least two routers
         return None
     try:
         r = requests.post("https://www.googleapis.com/geolocation/v1/geolocate",
@@ -489,7 +489,7 @@ ROUTES = {
     ("GET", "/weather"): route_weather,
 }
 
-
+#Secret API keys - deploy them with a useful cookie-cutter function
 @https_fn.on_request(secrets=[GEMINI_API_KEY, TELEGRAM_BOT_TOKEN, NTFY_TOKEN, GEOLOCATION_API_KEY], timeout_sec=60, memory=options.MemoryOption.MB_512)
 def api(req: https_fn.Request) -> https_fn.Response:
     path = req.path.removeprefix("/api") or "/"

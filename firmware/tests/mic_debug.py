@@ -18,14 +18,14 @@ print("SD idle level (no clock):", sd.value())
 mic = I2S(0, sck=Pin(PIN_SCK), ws=Pin(PIN_WS), sd=Pin(PIN_SD), mode=I2S.RX,
           bits=32, format=I2S.STEREO, rate=16000, ibuf=8000)
 buf = bytearray(2048)
-time.sleep_ms(300)                       # the mic needs ~85 ms to start after clocks begin
+time.sleep_ms(300) # the mic needs ~85 ms to start after clocks begin
 
 left_peak = right_peak = 0
 raw_nonzero = 0
 t0 = time.time()
 while time.time() - t0 < 4:
     n = mic.readinto(buf)
-    for i in range(0, n, 8):             # stereo: left word, then right word
+    for i in range(0, n, 8):# stereo: left word, then right word
         l = struct.unpack_from("<i", buf, i)[0]
         r = struct.unpack_from("<i", buf, i + 4)[0]
         if l or r:
