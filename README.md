@@ -2,7 +2,7 @@
 
 Columbia EECS E4764 AIoT · Fall 2026 · Group 20 (Loon Wei Foo, Tongxuan Li, Aparnna Ajay)
 
-Two identical ESP32-S3 keychains share mood, presence, haptic hugs, voice notes and a discreet SOS. A shared AI pet, powered by Gemini, delivers short personalised messages between the two partners, and can **suggest a mood from what you say in a voice note**, which you can always change. It only uses information each person has chosen to share. The two keychains have identical hardware and firmware; only `firmware/config.py` (device ID, partner ID, token) is different on each.
+Two identical ESP32-S3 keychains share mood, presence, haptic hugs, voice notes and a discreet SOS. A shared AI pet (we called it Pip for easy reference in this repo), powered by Gemini, delivers short personalised messages between the two partners, and can **suggest a mood from what you say in a voice note**, which you can always change. It only uses information each person has chosen to share. The two keychains have identical hardware and firmware; only `firmware/config.py` (device ID, partner ID, token) is different on each.
 
 ![Wiring for one keychain](hardware/wiring/wiring-diagram.png)
 
