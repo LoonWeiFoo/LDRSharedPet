@@ -16,8 +16,8 @@ Two identical ESP32-S3 keychains share mood, presence, haptic hugs, voice notes 
    [Run the bring-up test](firmware/tests/bringup.py)
 3. **Deploy the cloud:** [Set up Firebase and deploy the function](software/README.md#deploy) ·
    [API endpoints](software/docs/api.md)
-4. **Install the phone app:** [App setup](software/app/README.md) ·
-   [BLE contract](software/docs/ble-contract.md)
+4. **Set up the SOS:** [Telegram alerts and Wi-Fi positioning](software/docs/sos.md#one-time-setup) ·
+   optional phone GPS relay: [App setup](software/app/README.md) · [BLE contract](software/docs/ble-contract.md)
 5. **Test the pair:** [End-to-end checklist](TESTING.md)
 
 ## What's in one keychain
@@ -40,7 +40,20 @@ The mood colour comes from the NeoPixel on the Feather itself (GPIO 33), so ther
 
 ![Edge-to-cloud flow](software/docs/cloud-flow.png)
 
-The keychains only ever make HTTPS calls to a single Cloud Function. That function is the only thing that reads or writes Firestore and calls Gemini, and it holds the Gemini key. A keychain sends its event and carries on; the partner's keychain picks it up at its next check (see [Delivery and battery](#delivery-and-battery)). SOS goes through the phone app (BLE → GPS → `/sos`) and never reaches Gemini.
+The keychains only ever make HTTPS calls to a single Cloud Function. That function is the only thing that reads or writes Firestore and calls Gemini, and it holds the Gemini key. A keychain sends its event and carries on; the partner's keychain picks it up at its next check (see [Delivery and battery](#delivery-and-battery)). SOS never reaches Gemini: it uses Wi-Fi positioning and Telegram instead (see [SOS](#sos)).
+
+## SOS
+
+Hold **B1 + B4 for 3 s**. No phone is needed:
+
+1. The keychain buzzes and scans the Wi-Fi routers around it (about 2 s).
+2. It sends the SOS with that router list to the Cloud Function.
+3. The function asks Google's Geolocation API where those routers are (typically tens of metres in a city) and sends the partner a **Telegram message with a map pin** within seconds.
+4. The partner's keychain buzzes with the SOS alarm at its next check.
+
+If a phone is nearby, it can add a more precise GPS fix over Bluetooth, which sends a second pin marked "(phone GPS)". If Google can't place the routers, the partner still gets the alert, without a location.
+
+Router addresses and the location go only to Google (for the lookup), Telegram (for the alert) and Firestore. They never reach Gemini, the pet's memory or the logs. Sequence diagram, setup, testing and limits: [`software/docs/sos.md`](software/docs/sos.md).
 
 ## Delivery and battery
 
@@ -75,11 +88,11 @@ ldr-pet/
 └── software/
     ├── README.md              ← cloud + AI companion, deploy steps
     ├── cloud/                 ← Firebase Cloud Function (Python), rules, prompt
-    ├── docs/                  ← api.md, firestore-schema.md, ble-contract.md
-    ├── app/                   ← phone app (SOS relay) spec and project
+    ├── docs/                  ← sos.md, api.md, firestore-schema.md, ble-contract.md
+    ├── app/                   ← phone app (optional SOS GPS relay) spec and project
     └── tools/fake_keychain.py ← two simulated keychains for testing without hardware
 ```
 
 ## Secrets
 
-`firmware/config.py`, `firmware/config_b.py`, `software/cloud/.env*` and any service-account JSON are git-ignored. Only `config.example.py` and `.env.example` are committed. Device tokens, the Wi-Fi password and the Gemini key must never be committed: this repository is public.
+`firmware/config.py`, `firmware/config_b.py`, `software/cloud/.env*` and any service-account JSON are git-ignored. Only `config.example.py` and `.env.example` are committed. Device tokens, the Wi-Fi password, the Gemini key, the Telegram bot token and the Geolocation API key must never be committed: this repository is public. Keys live in the function's secret store (`firebase functions:secrets:set`); Telegram chat IDs go in `software/cloud/.env`.

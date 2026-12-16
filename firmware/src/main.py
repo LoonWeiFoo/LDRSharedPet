@@ -27,6 +27,7 @@ from display import Display
 from haptics import Haptics
 from net import Net, log, new_event_id
 from power import Power
+from net import Net, new_event_id, wifi_scan
 
 MOODS = ("happy", "calm", "tired", "busy", "sad")
 MOOD_RGB = {"happy": (40, 28, 0), "calm": (0, 20, 40), "tired": (18, 0, 30),
@@ -269,17 +270,22 @@ class App:
 
     async def sos(self):
         eid = new_event_id(C.DEVICE_ID)
-        self.send("sos", {}, event_id=eid)            # Wi-Fi path, no location
         self.disp.message("SOS", "Sending... keep your phone near")
         await self.hap.buzz([(100, 100)] * 3)
+        aps = wifi_scan()  # nearby routers -> cloud estimates position
+        log("sos: wifi scan found", len(aps))
+        self.send("sos", {"wifi": aps}, event_id=eid)
+        await self.sync()  # send the Wi-Fi SOS now: partner + Telegram alerted at once
+        self.disp.message("SOS", "Alert sent. Looking for phone...")
         if self.ble is None:
             from ble import SosLink
             self.ble = SosLink(C)
         phone_ok = await self.ble.send_sos(eid, timeout_s=120)
         log("sos: phone ok =", phone_ok)
-        await self.sync()
         msg = "SOS sent" + (" with location" if phone_ok else " (no phone: no location)")
+        log("sos:", msg)
         self.show_home(msg)
+        await self.sync()
 
     # ---- menu ------------------------------------------------------------------
     def menu_items(self):

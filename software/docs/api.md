@@ -11,15 +11,15 @@ The token's SHA-256 must match `users/{deviceId}.token_sha256` ([`tools/register
 
 | Method + path | Caller | Body / query | Returns |
 | --- | --- | --- | --- |
-| `POST /event` | Keychain | `{"event_id", "type", "payload"}` | `{"ok": true}`, plus `"duplicate": true` on a retried `event_id`, or `"dropped": "space_mode"` |
+| `POST /event` | Keychain | `{"event_id", "type", "payload"}`; an `sos` payload may carry `{"wifi": [{"macAddress", "signalStrength", "channel"}, ...]}` | `{"ok": true}`, plus `"duplicate": true` on a retried `event_id`, or `"dropped": "space_mode"` |
 | `POST /voice?event_id=…` | Keychain | Raw WAV (16 kHz, 16-bit mono), `Content-Type: audio/wav` | `{"ok": true}`; 429 when the hourly AI cap is reached (the keychain keeps the note and retries) |
 | `GET /poll` | Keychain | — | `{"events": [{"event_id", "type", "from", "payload", "created"}]}`, oldest first, until acked |
 | `POST /ack` | Keychain | `{"event_ids": [...]}` | `{"ok": true, "acked": n}` |
-| `POST /sos` | Phone app | `{"event_id", "lat", "lon", "accuracy_m"}` | `{"ok": true}` |
-| `GET /sos/latest` | Partner's phone app | — | `{"sos": {"event_id", "lat", "lon", "accuracy_m", "created"} \| null}` |
-| `POST /profile` | Phone app | `{"fields": {"name": {"value", "shared"}}, "weather_city", "nickname"}` | `{"ok": true}` |
+| `POST /sos` | Phone app | `{"event_id", "lat", "lon", "accuracy_m"}` | `{"ok": true}`; stored with `"source": "phone"` |
+| `GET /sos/latest` | Partner's phone app | — | `{"sos": {"event_id", "lat", "lon", "accuracy_m", "source", "created"} \| null}` || `POST /profile` | Phone app | `{"fields": {"name": {"value", "shared"}}, "weather_city", "nickname"}` | `{"ok": true}` |
 | `GET /weather` | Keychain | — | `{"city", "temp_c", "summary"}` (Open-Meteo, no key needed) |
 
+**SOS locations.** For an `sos` event, the function uses the `wifi` router list only to ask Google's Geolocation API for a position. It saves that position with `"source": "wifi"` and sends the partner a Telegram alert. The event delivered to the partner's keychain has an empty payload, with no location. A later `POST /sos` from the phone overwrites the estimate with its GPS fix (`"source": "phone"`). See [sos.md](sos.md).
 ## Event types sent by a keychain
 
 | `type` | `payload` | Delivered to partner | Companion (Gemini) reply |

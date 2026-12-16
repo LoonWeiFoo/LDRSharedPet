@@ -205,3 +205,22 @@ class Net:
 
     def weather(self):
         return self._call("GET", "/weather")
+
+def wifi_scan(max_aps=12):
+    """Nearby Wi-Fi routers for Google's Geolocation API. Takes about 2 s."""
+    wlan = network.WLAN(network.STA_IF)
+    wlan.active(True)
+    try:
+        nets = wlan.scan()          # (ssid, bssid, channel, rssi, security, hidden)
+    except OSError:
+        return []
+    nets.sort(key=lambda n: n[3], reverse=True)          # strongest first
+    aps = []
+    for n in nets:
+        if n[0].endswith(b"_nomap"):                     # owner opted out of location services
+            continue
+        aps.append({"macAddress": ":".join("%02x" % b for b in n[1]),
+                    "signalStrength": n[3], "channel": n[2]})
+        if len(aps) >= max_aps:
+            break
+    return aps

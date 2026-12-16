@@ -35,6 +35,11 @@ options.set_global_options(max_instances=5)
 
 GEMINI_API_KEY = SecretParam("GEMINI_API_KEY")
 GEMINI_MODEL = StringParam("GEMINI_MODEL")          # set in .env to a current fast Gemini model id
+TELEGRAM_BOT_TOKEN = SecretParam("TELEGRAM_BOT_TOKEN")
+TELEGRAM_CHATS = StringParam("TELEGRAM_CHATS", default="")   # "keychain-a:123,keychain-b:456"
+NTFY_TOPICS = StringParam("NTFY_TOPICS", default="")         # "keychain-a:topic,keychain-b:topic"
+NTFY_TOKEN = SecretParam("NTFY_TOKEN")
+GEOLOCATION_API_KEY = SecretParam("GEOLOCATION_API_KEY")
 
 KEYCHAIN_TYPES = {"mood", "presence", "hug", "checkin", "space_mode", "sos"}
 COMPANION_TYPES = {"mood", "checkin"}                # voice is handled by /voice
@@ -207,12 +212,25 @@ def route_event(req, user):
         if space_mode(pair, me):
             return {"ok": True, "dropped": "space_mode"}
         state.set({etype: payload.get(etype), "last_seen": SERVER_TIMESTAMP}, merge=True)
+    wifi = []
     if etype == "sos":
-        payload = {}                                        # location only ever arrives via /sos
+        wifi = payload.get("wifi") or []                    # router list, used only for the lookup below
+        payload = {}                                        # the partner's keychain still gets no location                                    # location only ever arrives via /sos
 
     if not deliver(pair, eid, me, partner, etype, payload):
         return {"ok": True, "duplicate": True}
-
+    if etype == "sos":
+        name = user.get("nickname") or me
+        fix = geolocate(wifi)
+        if fix:
+            lat, lon, acc = fix
+            pair.collection("sos").document(eid).set({
+                "from": me, "lat": lat, "lon": lon, "accuracy_m": acc,
+                "source": "wifi", "created": SERVER_TIMESTAMP,
+            }, merge=True)
+            alert_partner(name, partner, lat, lon, note=f" (Wi-Fi estimate, about {int(acc or 0)} m)")
+        else:
+            telegram_text(partner, f"SOS from {name}! No location yet - it will follow if their phone is nearby.")
     if etype in COMPANION_TYPES:
         name = user.get("nickname", "Your partner")
         text = f"{name} feels {payload.get('mood')}" if etype == "mood" else f"{name}: {payload.get('text')}"
@@ -292,6 +310,62 @@ def route_ack(req, user):
             ref.update({"acked": True})
     return {"ok": True, "acked": len(ids)}
 
+def _lookup(param, device):
+    for item in (param.value or "").split(","):
+        key, _, val = item.strip().partition(":")
+        if key == device and val:
+            return val
+    return None
+
+
+def alert_partner(sender, partner_id, lat, lon, note=""):
+    """Telegram + ntfy alert with a map link. A failure never blocks the SOS."""
+    maps = f"https://maps.google.com/?q={lat},{lon}"
+    text = f"SOS from {sender}{note}"
+    chat = _lookup(TELEGRAM_CHATS, partner_id)
+    if chat:
+        try:
+            base = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN.value}"
+            requests.post(base + "/sendMessage", json={"chat_id": chat, "text": f"{text}\n{maps}"}, timeout=8)
+            requests.post(base + "/sendLocation", json={"chat_id": chat, "latitude": lat, "longitude": lon}, timeout=8)
+        except Exception as e:
+            print("telegram alert failed:", e)
+    topic = _lookup(NTFY_TOPICS, partner_id)
+    if topic:
+        try:
+            r = requests.post(f"https://ntfy.sh/{topic}", data=f"{text}. Tap to open the map.".encode(),
+                              headers={"Title": "LDR Pet SOS", "Priority": "urgent", "Tags": "rotating_light",
+                                       "Click": maps, "Authorization": f"Bearer {NTFY_TOKEN.value}"}, timeout=8)
+            print("ntfy:", r.status_code)
+        except Exception as e:
+            print("ntfy alert failed:", e)
+
+def telegram_text(partner_id, text):
+    chat = _lookup(TELEGRAM_CHATS, partner_id)
+    if not chat:
+        return
+    try:
+        requests.post(f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN.value}/sendMessage",
+                      json={"chat_id": chat, "text": text}, timeout=8)
+    except Exception as e:
+        print("telegram alert failed:", e)
+
+def geolocate(aps):
+    """Wi-Fi scan -> (lat, lon, accuracy_m), or None if Google can't place it."""
+    if len(aps) < 2:                                     # Google needs at least two routers
+        return None
+    try:
+        r = requests.post("https://www.googleapis.com/geolocation/v1/geolocate",
+                          params={"key": GEOLOCATION_API_KEY.value},
+                          json={"considerIp": False, "wifiAccessPoints": aps[:15]}, timeout=8)
+        print("geolocate:", r.status_code, r.text[:200])
+        if r.status_code != 200:
+            return None
+        j = r.json()
+        return j["location"]["lat"], j["location"]["lng"], j.get("accuracy")
+    except Exception as e:
+        print("geolocate failed:", e)
+        return None
 
 def route_sos(req, user):
     body = req.get_json(silent=True) or {}
@@ -301,9 +375,12 @@ def route_sos(req, user):
     pair, me, partner = pair_ref(user), user["id"], user["partner_id"]
     pair.collection("sos").document(eid).set({
         "from": me, "lat": body.get("lat"), "lon": body.get("lon"),
-        "accuracy_m": body.get("accuracy_m"), "created": SERVER_TIMESTAMP,
+        "accuracy_m": body.get("accuracy_m"), "source": "phone", "created": SERVER_TIMESTAMP,
     }, merge=True)
     deliver(pair, eid, me, partner, "sos", {})              # no-op if the keychain already sent it
+    if body.get("lat") is not None and body.get("lon") is not None:
+        alert_partner(user.get("nickname") or me, partner, body["lat"], body["lon"],
+                      note=" (phone GPS)")
     return {"ok": True}
 
 
@@ -361,7 +438,7 @@ ROUTES = {
 }
 
 
-@https_fn.on_request(secrets=[GEMINI_API_KEY], timeout_sec=60, memory=options.MemoryOption.MB_512)
+@https_fn.on_request(secrets=[GEMINI_API_KEY, TELEGRAM_BOT_TOKEN, NTFY_TOKEN, GEOLOCATION_API_KEY], timeout_sec=60, memory=options.MemoryOption.MB_512)
 def api(req: https_fn.Request) -> https_fn.Response:
     path = req.path.removeprefix("/api") or "/"
     handler = ROUTES.get((req.method, path))
